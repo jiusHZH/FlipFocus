@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "FlipFocus",
+    "slug": "flipfocus",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "flipfocus",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#F6FAF6",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.flipfocus.mobile"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-secure-store"
+    ]
+  }
+}
