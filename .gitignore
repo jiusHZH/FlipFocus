@@ -1,0 +1,61 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Expo & React Native
+.expo/
+.expo-shared/
+dist/
+web-build/
+expo-env.d.ts
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+metro-health-check*
+
+# Native build artifacts
+ios/
+android/
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Databases & local data
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Python / FastAPI (if used for backend)
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Logs & debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+pnpm-debug.log*
+*.log
+
+# Testing & coverage
+coverage/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+.cache/
