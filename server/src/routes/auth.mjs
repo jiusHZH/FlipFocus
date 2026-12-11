@@ -52,7 +52,7 @@ export function authRoutes({ db, jwtSecret, now, requireAuth }) {
   routes.post('/login', (req, res) => {
     const body = jsonObject(req.body);
     const email = emailAddress(body.email);
-    const password = passwordText(body.password);
+    const password = passwordText(body.password, 1);
     const account = getLogin.get(email);
     const matches = verifyPassword(password, account?.passwordHash);
     if (!account || !matches) {

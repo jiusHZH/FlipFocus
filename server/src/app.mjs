@@ -3,6 +3,9 @@ import express from 'express';
 import { authenticate } from './middleware/auth.mjs';
 import { errorHandler, notFound } from './middleware/errorHandler.mjs';
 import { authRoutes } from './routes/auth.mjs';
+import { sessionRoutes } from './routes/sessions.mjs';
+import { statsRoutes } from './routes/stats.mjs';
+import { subjectRoutes } from './routes/subjects.mjs';
 
 export function createApp({
   db,
@@ -19,6 +22,9 @@ export function createApp({
     res.json({ status: 'ok', service: 'flipfocus-api', timestamp: now().toISOString() });
   });
   app.use('/api/auth', authRoutes({ db, jwtSecret, now, requireAuth }));
+  app.use('/api/subjects', requireAuth, subjectRoutes({ db, now }));
+  app.use('/api/sessions', requireAuth, sessionRoutes({ db, now }));
+  app.use('/api/stats', requireAuth, statsRoutes({ db, now }));
 
   app.use(notFound);
   app.use(errorHandler);
