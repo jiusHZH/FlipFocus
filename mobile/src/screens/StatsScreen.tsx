@@ -1,18 +1,35 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { apiRequest } from '../api/client';
-import { Button, Card, EmptyState, ErrorBanner, FormInput, LoadingView, ProgressBar, Screen, SectionHeader, confirmAction } from '../components/ui';
+import { BarcodeStrip, CampBanner, PassportAvatar } from '../components/BotanicalBanner';
+import { MemoryCard } from '../components/MemoryCard';
+import { PlantGlyph } from '../components/PlantGlyph';
+import { Button, Card, EmptyState, ErrorBanner, FormInput, IconButton, LoadingView, ProgressBar, Screen, SectionHeader, confirmAction } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useFocusData } from '../context/DataContext';
-import { colors, radius, spacing } from '../theme';
+import { colors, radius, shadows, spacing, type } from '../theme';
 import { FocusSession } from '../types';
-import { formatDateTime, formatMinutes, formatSessionDuration } from '../utils/format';
+import { formatMinutes, formatSessionDuration } from '../utils/format';
+
+type SectionTab = 'overview' | 'stats' | 'records';
+type ChartRange = 'week' | 'month';
+
+function formatLongMinutes(totalMinutes: number) {
+  const safe = Math.max(0, Math.round(totalMinutes));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  if (!h) return `${m} ${m === 1 ? 'minute' : 'minutes'}`;
+  if (!m) return `${h} ${h === 1 ? 'hour' : 'hours'}`;
+  return `${h} ${h === 1 ? 'hour' : 'hours'}, ${m} ${m === 1 ? 'minute' : 'minutes'}`;
+}
 
 export function StatsScreen() {
   const { user, signOut, apiUrl, updateApiUrl } = useAuth();
   const { sessions, summary, loading, refreshing, error: dataError, refreshData } = useFocusData();
+  const [section, setSection] = useState<SectionTab>('overview');
+  const [range, setRange] = useState<ChartRange>('week');
   const [apiExpanded, setApiExpanded] = useState(false);
   const [apiDraft, setApiDraft] = useState(apiUrl);
   const [apiMessage, setApiMessage] = useState('');
@@ -31,7 +48,7 @@ export function StatsScreen() {
     try {
       await updateApiUrl(apiDraft);
       await refreshData();
-      setApiMessage('API address saved and data refreshed.');
+      setApiMessage('API address saved and synced.');
       setApiExpanded(false);
     } catch (error) {
       setRequestError(error instanceof Error ? error.message : 'Unable to save the API address.');
@@ -59,7 +76,10 @@ export function StatsScreen() {
   }
 
   async function deleteSession(session: FocusSession) {
-    const confirmed = await confirmAction('Delete this focus log?', `${session.subjectName} · ${formatSessionDuration(session.actualSeconds)} will no longer appear in your stats or planet.`);
+    const confirmed = await confirmAction(
+      'Delete this focus log?',
+      `${session.subjectName} · ${formatSessionDuration(session.actualSeconds)} will be removed from your planet and stats.`,
+    );
     if (!confirmed) return;
     setDeletingId(session.id);
     setRequestError('');
@@ -74,180 +94,468 @@ export function StatsScreen() {
     }
   }
 
-  const metrics = [
-    { label: 'Total Sessions', value: String(summary?.totalSessions || 0), icon: 'leaf' },
-    { label: 'Focused Time', value: formatMinutes(summary?.totalFocusedMinutes || 0), icon: 'time' },
-    { label: 'Completion Rate', value: `${summary?.completionRate || 0}%`, icon: 'checkmark-circle' },
-    { label: 'Longest Streak', value: `${summary?.longestStreakDays || 0}d`, icon: 'trophy' },
-    { label: 'Plants Grown', value: String(summary?.plantsGrown || 0), icon: 'flower' },
-    { label: 'Current Streak', value: `${summary?.currentStreakDays || 0}d`, icon: 'flame' },
-  ] as const;
+  const monthlyBuckets = useMemo(() => {
+    const now = Date.now();
+    const dayMs = 86400000;
+    const buckets = [
+      { key: 'w1', label: '3w ago', minutes: 0 },
+      { key: 'w2', label: '2w ago', minutes: 0 },
+      { key: 'w3', label: 'Last wk', minutes: 0 },
+      { key: 'w4', label: 'This wk', minutes: 0 },
+    ];
+    for (const s of sessions) {
+      if (s.status !== 'completed') continue;
+      const diffDays = Math.floor((now - new Date(s.startedAt).getTime()) / dayMs);
+      if (diffDays < 0 || diffDays >= 28) continue;
+      const idx = 3 - Math.floor(diffDays / 7);
+      if (buckets[idx]) buckets[idx].minutes += Math.round(s.actualSeconds / 60);
+    }
+    return buckets;
+  }, [sessions]);
+
   const dailyMinutes = summary?.dailyMinutes || [];
-  const maxDailyMinutes = Math.max(1, ...dailyMinutes.map((day) => day.minutes));
+  const activeBars = range === 'week'
+    ? dailyMinutes.map((d) => ({ key: d.date, label: d.label, minutes: d.minutes }))
+    : monthlyBuckets;
+  const maxBar = Math.max(10, ...activeBars.map((b) => b.minutes));
+  const chartTotalMinutes = activeBars.reduce((sum, b) => sum + b.minutes, 0);
+  const dateRangeLabel = range === 'week' && dailyMinutes.length >= 2
+    ? `${dailyMinutes[0].date.replaceAll('-', '.')} – ${dailyMinutes[dailyMinutes.length - 1].date.replaceAll('-', '.')}`
+    : 'Last 28 Days (Weekly Totals)';
+
   const breakdown = summary?.subjectBreakdown || [];
   const maxSubjectMinutes = Math.max(1, ...breakdown.map((item) => item.minutes));
-  const initials = (user?.name || 'FF').split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase();
+  const stage = summary?.planetStage;
+
+  const metrics = [
+    { label: 'Sessions', value: String(summary?.totalSessions ?? 0), icon: 'leaf' as const },
+    { label: 'Focused', value: formatMinutes(summary?.totalFocusedMinutes ?? 0), icon: 'time' as const },
+    { label: 'Completion', value: `${summary?.completionRate ?? 0}%`, icon: 'checkmark-circle' as const },
+    { label: 'Plants', value: String(summary?.plantsGrown ?? 0), icon: 'flower' as const },
+    { label: 'Streak', value: `${summary?.currentStreakDays ?? 0}d`, icon: 'flame' as const },
+    { label: 'Best Streak', value: `${summary?.longestStreakDays ?? 0}d`, icon: 'trophy' as const },
+  ];
 
   return (
-    <Screen title="Stats & Logs" eyebrow="NOTICE YOUR RHYTHM" subtitle="Small sessions become meaningful patterns over time." refreshing={refreshing} onRefresh={() => void refreshData()}>
+    <Screen title="Garden Profile" refreshing={refreshing} onRefresh={() => void refreshData()}>
       <ErrorBanner message={requestError || dataError} />
-      {apiMessage ? <View style={styles.apiSuccess}><Text style={styles.apiSuccessText}>{apiMessage}</Text></View> : null}
-      <Card style={styles.profileCard}>
-        <View style={styles.profileRow}>
-          <View style={styles.avatar}><Text style={styles.avatarText}>{initials}</Text></View>
-          <View style={styles.profileCopy}><Text style={styles.profileName}>{user?.name || 'FlipFocus Gardener'}</Text><Text style={styles.profileEmail}>{user?.email}</Text></View>
-          <Pressable accessibilityRole="button" onPress={() => void signOut()} style={styles.logoutButton}><Ionicons name="log-out-outline" size={17} color={colors.primaryDark} /><Text style={styles.logoutText}>Log out</Text></Pressable>
+      {apiMessage ? (
+        <View style={styles.apiSuccess}>
+          <Text style={styles.apiSuccessText}>{apiMessage}</Text>
         </View>
-        <View style={styles.profileDivider} />
-        <Pressable onPress={() => setApiExpanded((value) => !value)} style={styles.apiToggle}>
-          <Ionicons name="settings-outline" size={17} color={colors.textSecondary} />
-          <View style={styles.apiToggleCopy}><Text style={styles.apiToggleTitle}>API address</Text><Text style={styles.apiValue} numberOfLines={1}>{apiUrl}</Text></View>
-          <Ionicons name={apiExpanded ? 'chevron-up' : 'chevron-down'} size={17} color={colors.textSecondary} />
-        </Pressable>
+      ) : null}
+
+      {/* Focus Passport Identity Card (inspired by Focus Traveller's Identified Card, botanical green) */}
+      <Card style={styles.passportCard}>
+        <View style={styles.passportTop}>
+          <PassportAvatar />
+          <View style={styles.passportInfo}>
+            <View style={styles.passportTitleRow}>
+              <Text style={styles.passportName} numberOfLines={1}>{user?.name || 'FlipFocus Gardener'}</Text>
+              <View style={styles.medalBadge}>
+                <Ionicons name="leaf" size={14} color="#FFFFFF" />
+              </View>
+            </View>
+            <Text style={styles.passportEmail} numberOfLines={1}>{user?.email}</Text>
+            <Text style={styles.passportTags}>#FlipFocus  #Lv{stage?.level ?? 1}_{stage?.name.replace(/\s+/g, '') ?? 'Seedling'}</Text>
+            <Text style={styles.passportStamp}>IDENTIFIED CARD FOR FLIPFOCUS GARDEN</Text>
+            <BarcodeStrip />
+          </View>
+        </View>
+
+        <View style={styles.passportFooter}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setApiExpanded((v) => !v)}
+            style={styles.apiToggle}
+          >
+            <Ionicons name="settings-outline" size={15} color={colors.textSecondary} />
+            <Text style={styles.apiToggleText} numberOfLines={1}>API: {apiUrl.replace(/^https?:\/\//, '')}</Text>
+            <Ionicons name={apiExpanded ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textSecondary} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void signOut()}
+            style={({ pressed }) => [styles.logoutPill, pressed && styles.pressed]}
+          >
+            <Ionicons name="log-out-outline" size={15} color={colors.primaryDark} />
+            <Text style={styles.logoutText}>Log out</Text>
+          </Pressable>
+        </View>
+
         {apiExpanded ? (
           <View style={styles.apiEditor}>
-            <FormInput label="Custom API Base URL" value={apiDraft} onChangeText={setApiDraft} autoCapitalize="none" keyboardType="url" placeholder="http://192.168.1.10:4000/api" />
-            <Text style={styles.apiHint}>For a physical phone, use your computer’s reachable IP address instead of localhost.</Text>
+            <FormInput
+              label="Custom API Base URL"
+              value={apiDraft}
+              onChangeText={setApiDraft}
+              autoCapitalize="none"
+              keyboardType="url"
+              placeholder="http://192.168.1.10:4000/api"
+            />
+            <Text style={styles.apiHint}>Use your computer’s reachable LAN or tunnel URL when testing on a physical iPhone.</Text>
             <Button label="Save & Refresh" onPress={() => void saveApiUrl()} variant="secondary" />
           </View>
         ) : null}
       </Card>
 
-      {loading && !summary ? <LoadingView label="Finding your focus patterns…" /> : (
+      {/* Bold Forest-Green Capsule Segmented Bar (Overview | Stats | Records) */}
+      <View accessibilityRole="tablist" style={styles.segmentBar}>
+        {([
+          { id: 'overview', label: 'Overview', icon: 'grid-outline', activeIcon: 'grid' },
+          { id: 'stats', label: 'Stats', icon: 'stats-chart-outline', activeIcon: 'stats-chart' },
+          { id: 'records', label: 'Records', icon: 'book-outline', activeIcon: 'book' },
+        ] as const).map((tab) => {
+          const active = section === tab.id;
+          return (
+            <Pressable
+              key={tab.id}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              onPress={() => setSection(tab.id)}
+              style={({ pressed }) => [styles.segmentItem, active && styles.segmentItemActive, pressed && styles.pressed]}
+            >
+              <Ionicons name={active ? tab.activeIcon : tab.icon} size={17} color={active ? colors.primaryDark : colors.bgMintAccent} />
+              <Text style={[styles.segmentLabel, active && styles.segmentLabelActive]}>{tab.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {loading && !summary ? (
+        <LoadingView label="Gathering your garden journal…" />
+      ) : section === 'overview' ? (
         <>
-          <SectionHeader title="At a Glance" caption="Your complete focus journey" />
+          {/* Botanical Camp Banner */}
+          <View style={styles.bannerCard}>
+            <CampBanner />
+            <View style={styles.bannerPill}>
+              <Ionicons name="sparkles" size={13} color={colors.primaryDark} />
+              <Text style={styles.bannerPillText}>
+                Lv.{stage?.level ?? 1} {stage?.name ?? 'Seedling World'}
+              </Text>
+            </View>
+          </View>
+
+          {/* 3x2 Crisp White & Green-Bordered Metric Tiles */}
           <View style={styles.metricGrid}>
             {metrics.map((metric) => (
               <View key={metric.label} style={styles.metricTile}>
-                <View style={styles.metricIcon}><Ionicons name={metric.icon} size={19} color={colors.primary} /></View>
-                <Text style={styles.metricValue}>{metric.value}</Text>
+                <View style={styles.metricIcon}>
+                  <Ionicons name={metric.icon} size={20} color={colors.primary} />
+                </View>
+                <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit>{metric.value}</Text>
                 <Text style={styles.metricLabel}>{metric.label}</Text>
               </View>
             ))}
           </View>
+        </>
+      ) : section === 'stats' ? (
+        <>
+          {/* Range Switcher (Week | Month) */}
+          <View style={styles.rangeSwitch}>
+            {(['week', 'month'] as const).map((item) => {
+              const active = range === item;
+              return (
+                <Pressable
+                  key={item}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => setRange(item)}
+                  style={[styles.rangeOption, active && styles.rangeOptionActive]}
+                >
+                  <Text style={[styles.rangeText, active && styles.rangeTextActive]}>
+                    {item === 'week' ? 'Week' : 'Month'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
 
+          <Text style={styles.dateRange}>{dateRangeLabel}</Text>
+
+          {/* Clean Bordered Chart Card */}
           <Card style={styles.chartCard}>
-            <SectionHeader title="Last 7 Days" caption="Focused minutes per day" />
-            {dailyMinutes.length ? (
-              <View style={styles.chartArea}>
-                <View style={[styles.chartLine, { top: 20 }]} />
-                <View style={[styles.chartLine, { top: 76 }]} />
-                <View style={[styles.chartLine, { top: 132 }]} />
-                {dailyMinutes.map((day) => {
-                  const barHeight = day.minutes ? Math.max(8, (day.minutes / maxDailyMinutes) * 112) : 4;
-                  return (
-                    <View key={day.date} style={styles.barColumn}>
-                      <Text style={styles.barValue}>{day.minutes || ''}</Text>
-                      <View style={styles.barTrack}><View style={[styles.bar, { height: barHeight, backgroundColor: day.minutes ? colors.primary : colors.borderSubtle }]} /></View>
-                      <Text style={styles.barLabel}>{day.label}</Text>
+            {activeBars.length ? (
+              <>
+                <View style={styles.chartArea}>
+                  {[1, 0.5, 0].map((ratio, idx) => (
+                    <View key={idx} style={[styles.gridRow, { top: 14 + idx * 54 }]}>
+                      <Text style={styles.axisLabel}>{Math.round(maxBar * ratio)}</Text>
+                      <View style={styles.gridLine} />
                     </View>
-                  );
-                })}
-              </View>
-            ) : <EmptyState title="No daily data yet" message="Complete a session to start your seven-day chart." />}
+                  ))}
+                  <View style={styles.barsRow}>
+                    {activeBars.map((bar) => {
+                      const barHeight = bar.minutes > 0 ? Math.max(10, (bar.minutes / maxBar) * 108) : 4;
+                      return (
+                        <View key={bar.key} style={styles.barColumn}>
+                          <Text style={styles.barTopValue}>{bar.minutes > 0 ? bar.minutes : ''}</Text>
+                          <View style={styles.barTrack}>
+                            <View
+                              style={[
+                                styles.barFill,
+                                {
+                                  height: barHeight,
+                                  backgroundColor: bar.minutes > 0 ? colors.primary : colors.borderSubtle,
+                                },
+                              ]}
+                            />
+                          </View>
+                          <Text style={styles.barLabel}>{bar.label}</Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+                <Text style={styles.chartTotal}>{formatLongMinutes(chartTotalMinutes)}</Text>
+              </>
+            ) : (
+              <EmptyState title="No chart data yet" message="Complete a focus session to start tracking your daily rhythm." />
+            )}
           </Card>
 
-          <Card>
-            <SectionHeader title="Time by Subject" caption="Where your attention has been going" />
+          <Card style={styles.breakdownCard}>
+            <SectionHeader title="Time by Subject" caption="Completed minutes per study area" />
             {breakdown.length ? breakdown.map((item) => (
               <View key={item.subjectId} style={styles.breakdownRow}>
-                <View style={styles.breakdownHeader}><View style={styles.breakdownNameWrap}><View style={[styles.breakdownDot, { backgroundColor: item.color }]} /><Text style={styles.breakdownName}>{item.name}</Text></View><Text style={styles.breakdownValue}>{formatMinutes(item.minutes)}</Text></View>
+                <View style={styles.breakdownHeader}>
+                  <View style={styles.breakdownLeft}>
+                    <View style={styles.miniPlant}>
+                      <PlantGlyph species={item.plantSpecies} color={item.color} size={24} />
+                    </View>
+                    <Text style={styles.breakdownName} numberOfLines={1}>{item.name}</Text>
+                  </View>
+                  <Text style={styles.breakdownValue}>{formatMinutes(item.minutes)}</Text>
+                </View>
                 <ProgressBar progress={item.minutes / maxSubjectMinutes} color={item.color} height={7} />
-                <Text style={styles.breakdownCaption}>{item.sessions} sessions</Text>
+                <Text style={styles.breakdownCaption}>{item.sessions} {item.sessions === 1 ? 'session' : 'sessions'}</Text>
               </View>
-            )) : <EmptyState title="No subject breakdown yet" message="Your focused minutes will be grouped by subject here." />}
+            )) : (
+              <EmptyState title="No subject breakdown yet" message="Completed sessions will be grouped by subject here." />
+            )}
           </Card>
         </>
-      )}
-
-      <SectionHeader title="Focus History" caption={`${sessions.length} recorded ${sessions.length === 1 ? 'session' : 'sessions'}`} />
-      {!sessions.length && !loading ? <Card><EmptyState title="No focus logs yet" message="Your completed and interrupted sessions will appear here." /></Card> : null}
-      {sessions.map((session) => (
-        <Card key={session.id} style={styles.logCard}>
-          <View style={styles.logHeader}>
-            <View style={[styles.logDot, { backgroundColor: session.status === 'completed' ? session.subjectColor : colors.warning }]} />
-            <View style={styles.logCopy}><Text style={styles.logTitle}>{session.subjectName}</Text><Text style={styles.logDate}>{formatDateTime(session.startedAt)}</Text></View>
-            <View style={[styles.logStatus, session.status === 'interrupted' && styles.logStatusInterrupted]}><Text style={[styles.logStatusText, session.status === 'interrupted' && styles.logStatusTextInterrupted]}>{session.status}</Text></View>
-          </View>
-          <Text style={styles.logDuration}>{formatSessionDuration(session.actualSeconds)} focused · {session.plannedMinutes}m planned</Text>
-          {editingNoteId === session.id ? (
-            <View style={styles.noteEditor}>
-              <FormInput label="Reflection note" value={noteDraft} onChangeText={setNoteDraft} multiline maxLength={500} placeholder="Add a one-sentence reflection…" />
-              <ErrorBanner message={editError} />
-              <View style={styles.noteActions}><Button label="Cancel" onPress={() => setEditingNoteId(null)} variant="ghost" style={styles.noteAction} /><Button label="Save Note" onPress={() => void saveNote(session.id)} loading={savingNote} style={styles.noteAction} /></View>
-            </View>
+      ) : (
+        <>
+          <SectionHeader
+            title="Focus Journal"
+            caption={`${sessions.length} recorded ${sessions.length === 1 ? 'session' : 'sessions'}`}
+          />
+          {!sessions.length ? (
+            <Card>
+              <EmptyState title="No focus logs yet" message="Your completed plants and reflections will be collected here." />
+            </Card>
           ) : (
-            <>
-              <Text style={session.note ? styles.logNote : styles.logNoteEmpty}>{session.note || 'No reflection note yet.'}</Text>
-              <View style={styles.logActions}>
-                <Pressable onPress={() => beginNoteEdit(session)} style={styles.logAction}><Ionicons name="create-outline" size={16} color={colors.primary} /><Text style={styles.editText}>{session.note ? 'Edit note' : 'Add note'}</Text></Pressable>
-                <Pressable disabled={deletingId === session.id} onPress={() => void deleteSession(session)} style={styles.logAction}><Ionicons name="trash-outline" size={16} color={colors.danger} /><Text style={styles.deleteText}>{deletingId === session.id ? 'Deleting…' : 'Delete'}</Text></Pressable>
-              </View>
-            </>
+            sessions.map((session) => {
+              const isEditing = editingNoteId === session.id;
+              return (
+                <MemoryCard
+                  key={session.id}
+                  session={session}
+                  editing={isEditing}
+                  close={
+                    <View style={styles.recordButtons}>
+                      <IconButton icon="create-outline" label={`Edit note for ${session.subjectName}`} onPress={() => beginNoteEdit(session)} />
+                      <IconButton
+                        icon="trash-outline"
+                        label={`Delete log for ${session.subjectName}`}
+                        destructive
+                        disabled={deletingId === session.id}
+                        onPress={() => void deleteSession(session)}
+                      />
+                    </View>
+                  }
+                >
+                  {isEditing ? (
+                    <View style={styles.noteEditor}>
+                      <FormInput
+                        label="Reflection note"
+                        value={noteDraft}
+                        onChangeText={setNoteDraft}
+                        multiline
+                        maxLength={500}
+                        placeholder="Write a one-sentence study reflection…"
+                      />
+                      <ErrorBanner message={editError} />
+                      <View style={styles.noteActions}>
+                        <Button label="Cancel" onPress={() => setEditingNoteId(null)} variant="ghost" style={styles.noteActionBtn} />
+                        <Button label="Save Note" onPress={() => void saveNote(session.id)} loading={savingNote} style={styles.noteActionBtn} />
+                      </View>
+                    </View>
+                  ) : null}
+                </MemoryCard>
+              );
+            })
           )}
-        </Card>
-      ))}
+        </>
+      )}
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  apiSuccess: { backgroundColor: colors.bgMintAccent, borderRadius: radius.md, padding: 11, marginBottom: spacing.md },
-  apiSuccessText: { color: colors.primaryDark, fontSize: 12, textAlign: 'center' },
-  profileCard: { padding: spacing.md },
-  profileRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  avatar: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary },
-  avatarText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
-  profileCopy: { flex: 1 },
-  profileName: { color: colors.textPrimary, fontSize: 16, fontWeight: '700' },
-  profileEmail: { color: colors.textSecondary, fontSize: 11, marginTop: 3 },
-  logoutButton: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.bgMintAccent, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 8 },
+  pressed: { opacity: 0.78 },
+  apiSuccess: { backgroundColor: colors.bgMintAccent, borderRadius: radius.md, padding: 10, marginBottom: spacing.sm },
+  apiSuccessText: { color: colors.primaryDark, fontSize: 12, fontWeight: '600', textAlign: 'center' },
+  passportCard: {
+    backgroundColor: '#FFFFFC',
+    borderColor: colors.sage,
+    padding: 14,
+    marginBottom: spacing.md,
+  },
+  passportTop: { flexDirection: 'row', gap: 14, alignItems: 'center' },
+  passportInfo: { flex: 1, minWidth: 0 },
+  passportTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  passportName: { color: colors.textPrimary, fontSize: 19, fontWeight: '800', flex: 1 },
+  medalBadge: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  passportEmail: { color: colors.textSecondary, fontSize: 12, marginTop: 2 },
+  passportTags: { color: colors.primary, fontSize: 11, fontWeight: '600', marginTop: 6 },
+  passportStamp: { color: colors.textMuted, fontSize: 8, fontWeight: '700', letterSpacing: 0.7, marginTop: 8 },
+  passportFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderColor: colors.bgSurfaceMuted,
+  },
+  apiToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
+  apiToggleText: { flex: 1, color: colors.textSecondary, fontSize: 11, fontWeight: '500' },
+  logoutPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.bgMintAccent,
+    borderRadius: radius.pill,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
   logoutText: { color: colors.primaryDark, fontSize: 11, fontWeight: '700' },
-  profileDivider: { height: 1, backgroundColor: colors.borderSubtle, marginVertical: 12 },
-  apiToggle: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  apiToggleCopy: { flex: 1 },
-  apiToggleTitle: { color: colors.textSecondary, fontSize: 11, fontWeight: '600' },
-  apiValue: { color: colors.textMuted, fontSize: 10, marginTop: 2 },
-  apiEditor: { marginTop: spacing.md },
-  apiHint: { color: colors.textMuted, fontSize: 11, lineHeight: 17, marginTop: -6, marginBottom: 12 },
-  metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginBottom: spacing.md },
-  metricTile: { width: '31.5%', flexGrow: 1, minHeight: 128, backgroundColor: colors.bgSurface, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: radius.md, padding: 12, alignItems: 'center', justifyContent: 'center' },
-  metricIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.bgMintAccent, alignItems: 'center', justifyContent: 'center', marginBottom: 7 },
-  metricValue: { color: colors.textPrimary, fontSize: 22, fontWeight: '800' },
-  metricLabel: { color: colors.textSecondary, fontSize: 10, lineHeight: 14, textAlign: 'center', marginTop: 4 },
-  chartCard: { paddingBottom: spacing.md },
-  chartArea: { height: 182, flexDirection: 'row', alignItems: 'flex-end', gap: 6, paddingTop: 12 },
-  chartLine: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: colors.borderSubtle, opacity: 0.7 },
-  barColumn: { flex: 1, height: '100%', alignItems: 'center', justifyContent: 'flex-end', zIndex: 1 },
-  barValue: { height: 18, color: colors.textSecondary, fontSize: 9 },
-  barTrack: { height: 116, width: '62%', maxWidth: 28, justifyContent: 'flex-end', borderRadius: 7, overflow: 'hidden' },
-  bar: { width: '100%', borderRadius: 7 },
-  barLabel: { color: colors.textSecondary, fontSize: 10, marginTop: 7 },
+  apiEditor: { marginTop: spacing.md, paddingTop: spacing.sm, borderTopWidth: 1, borderColor: colors.borderSubtle },
+  apiHint: { color: colors.textMuted, fontSize: 11, lineHeight: 16, marginTop: -8, marginBottom: 12 },
+  segmentBar: {
+    ...shadows.paper,
+    flexDirection: 'row',
+    backgroundColor: colors.primary,
+    borderRadius: radius.lg,
+    padding: 5,
+    marginBottom: spacing.md,
+    gap: 4,
+  },
+  segmentItem: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    borderRadius: 18,
+  },
+  segmentItemActive: { backgroundColor: colors.bgSurface },
+  segmentLabel: { color: colors.bgMintAccent, fontSize: 13, fontWeight: '600' },
+  segmentLabelActive: { color: colors.primaryDark, fontWeight: '700' },
+  bannerCard: {
+    ...shadows.paper,
+    height: 124,
+    borderRadius: radius.lg,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    marginBottom: spacing.md,
+    position: 'relative',
+  },
+  bannerPill: {
+    position: 'absolute',
+    left: 12,
+    bottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(255, 255, 252, 0.92)',
+    borderRadius: radius.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+  },
+  bannerPillText: { color: colors.primaryDark, fontSize: 12, fontWeight: '700' },
+  metricGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 10,
+    marginBottom: spacing.md,
+  },
+  metricTile: {
+    ...shadows.paper,
+    width: '31.5%',
+    minHeight: 118,
+    backgroundColor: '#FFFFFC',
+    borderColor: colors.sage,
+    borderWidth: 1.2,
+    borderRadius: 18,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  metricIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.bgMintAccent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  metricValue: { color: colors.textPrimary, fontSize: 19, fontWeight: '800', textAlign: 'center' },
+  metricLabel: { color: colors.primary, fontSize: 11, fontWeight: '600', textAlign: 'center', marginTop: 4 },
+  rangeSwitch: {
+    flexDirection: 'row',
+    backgroundColor: colors.bgSurfaceMuted,
+    borderRadius: radius.md,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    marginBottom: 10,
+  },
+  rangeOption: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 12 },
+  rangeOptionActive: { backgroundColor: colors.bgSurface, ...shadows.paper },
+  rangeText: { color: colors.textSecondary, fontSize: 13, fontWeight: '600' },
+  rangeTextActive: { color: colors.primaryDark, fontWeight: '700' },
+  dateRange: { color: colors.primaryDark, fontSize: 13, fontWeight: '700', textAlign: 'center', marginBottom: 10 },
+  chartCard: { backgroundColor: '#FFFFFC', borderColor: colors.sage, borderWidth: 1.2, padding: spacing.md },
+  chartArea: { height: 168, position: 'relative', justifyContent: 'flex-end' },
+  gridRow: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  axisLabel: { width: 26, color: colors.textMuted, fontSize: 10, textAlign: 'right' },
+  gridLine: { flex: 1, height: 1, backgroundColor: colors.borderSubtle, opacity: 0.7 },
+  barsRow: { flexDirection: 'row', alignItems: 'flex-end', paddingLeft: 34, gap: 6, height: 158 },
+  barColumn: { flex: 1, height: '100%', alignItems: 'center', justifyContent: 'flex-end' },
+  barTopValue: { height: 16, color: colors.textSecondary, fontSize: 10, fontWeight: '600' },
+  barTrack: { height: 112, width: '64%', maxWidth: 26, justifyContent: 'flex-end' },
+  barFill: { width: '100%', borderTopLeftRadius: 6, borderTopRightRadius: 6, borderBottomLeftRadius: 2, borderBottomRightRadius: 2 },
+  barLabel: { color: colors.textSecondary, fontSize: 10, fontWeight: '600', marginTop: 6 },
+  chartTotal: { color: colors.primaryDark, fontSize: 14, fontWeight: '700', textAlign: 'center', marginTop: 14 },
+  breakdownCard: { backgroundColor: '#FFFFFC' },
   breakdownRow: { marginBottom: spacing.md },
-  breakdownHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 7 },
-  breakdownNameWrap: { flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 },
-  breakdownDot: { width: 8, height: 8, borderRadius: 4 },
-  breakdownName: { color: colors.textPrimary, fontSize: 13, fontWeight: '600' },
-  breakdownValue: { color: colors.textPrimary, fontSize: 12, fontWeight: '700' },
-  breakdownCaption: { color: colors.textMuted, fontSize: 10, marginTop: 5 },
-  logCard: { padding: spacing.md },
-  logHeader: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  logDot: { width: 10, height: 10, borderRadius: 5 },
-  logCopy: { flex: 1 },
-  logTitle: { color: colors.textPrimary, fontSize: 15, fontWeight: '700' },
-  logDate: { color: colors.textMuted, fontSize: 10, marginTop: 3 },
-  logStatus: { borderRadius: radius.pill, backgroundColor: colors.bgMintAccent, paddingHorizontal: 8, paddingVertical: 4 },
-  logStatusInterrupted: { backgroundColor: '#FFF0D5' },
-  logStatusText: { color: colors.primaryDark, fontSize: 9, fontWeight: '700', textTransform: 'capitalize' },
-  logStatusTextInterrupted: { color: colors.warning },
-  logDuration: { color: colors.textSecondary, fontSize: 11, marginTop: 10 },
-  logNote: { color: colors.textPrimary, fontSize: 13, lineHeight: 20, backgroundColor: colors.bgSurfaceMuted, borderRadius: 12, padding: 11, marginTop: 10 },
-  logNoteEmpty: { color: colors.textMuted, fontSize: 12, fontStyle: 'italic', marginTop: 10 },
-  logActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 18, marginTop: 12 },
-  logAction: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 3 },
-  editText: { color: colors.primary, fontSize: 11, fontWeight: '600' },
-  deleteText: { color: colors.danger, fontSize: 11, fontWeight: '600' },
-  noteEditor: { marginTop: spacing.md },
-  noteActions: { flexDirection: 'row', gap: 9 },
-  noteAction: { flex: 1 },
+  breakdownHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 6 },
+  breakdownLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
+  miniPlant: { width: 30, height: 30, borderRadius: 10, backgroundColor: colors.bgSurfaceMuted, alignItems: 'center', justifyContent: 'center' },
+  breakdownName: { color: colors.textPrimary, fontSize: 14, fontWeight: '600', flex: 1 },
+  breakdownValue: { color: colors.primaryDark, fontSize: 13, fontWeight: '700' },
+  breakdownCaption: { color: colors.textMuted, fontSize: 11, marginTop: 4 },
+  recordButtons: { flexDirection: 'row', gap: 6 },
+  noteEditor: { marginTop: 12 },
+  noteActions: { flexDirection: 'row', gap: 10 },
+  noteActionBtn: { flex: 1 },
 });
