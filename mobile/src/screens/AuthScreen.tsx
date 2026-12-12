@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { Forest } from '../components/Forest';
+import { ScenicDrawer } from '../components/ScenicDrawer';
 import { PlantGlyph } from '../components/PlantGlyph';
-import { Button, Card, ErrorBanner, FormInput } from '../components/ui';
+import { Button, ErrorBanner, FormInput } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import { colors, radius, spacing } from '../theme';
+import { colors, radius, shadows, type } from '../theme';
 
 export function AuthScreen() {
   const { signIn, register, actionLoading, bootstrapError } = useAuth();
@@ -14,6 +16,16 @@ export function AuthScreen() {
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [requestError, setRequestError] = useState('');
+
+  const login = mode === 'login';
+  const transition = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    transition.setValue(0);
+    const fade = Animated.timing(transition, { toValue: 1, duration: 210, useNativeDriver: Platform.OS !== 'web' });
+    fade.start();
+    return () => fade.stop();
+  }, [mode, transition]);
 
   function switchMode(nextMode: 'login' | 'register') {
     setMode(nextMode);
@@ -30,6 +42,7 @@ export function AuthScreen() {
   }
 
   async function submit() {
+    if (actionLoading) return;
     const nextErrors: Record<string, string> = {};
     const cleanEmail = email.trim().toLowerCase();
     if (mode === 'register' && (!name.trim() || name.trim().length > 60)) nextErrors.name = 'Enter your name (1–60 characters).';
@@ -48,62 +61,63 @@ export function AuthScreen() {
   }
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <View style={styles.brandBlock}>
-        <View style={styles.logoWrap}>
-          <PlantGlyph species="sprout" size={76} />
+    <ScenicDrawer
+      auth
+      landscape={<Forest scene="welcome" />}
+      overlay={
+        <View style={styles.brandBlock}>
+          <View style={styles.badge}><PlantGlyph species="sprout" size={46} /></View>
+          <Text style={styles.brand}>FlipFocus</Text>
         </View>
-        <Text style={styles.brand}>FlipFocus</Text>
-        <Text style={styles.tagline}>Grow your attention. One flip at a time.</Text>
+      }
+    >
+      <View style={styles.switcher}>
+        {(['login', 'register'] as const).map(item => (
+          <Pressable
+            key={item}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: item === mode }}
+            disabled={actionLoading}
+            onPress={() => switchMode(item)}
+            style={[styles.tab, item === mode && styles.selected]}
+          >
+            <Text style={[styles.tabLabel, item === mode && styles.selectedLabel]}>{item === 'login' ? 'Log in' : 'Register'}</Text>
+          </Pressable>
+        ))}
       </View>
-
-      <Card style={styles.authCard}>
-        <View style={styles.segmentedControl}>
-          {(['login', 'register'] as const).map((item) => (
-            <Pressable key={item} onPress={() => switchMode(item)} style={[styles.segment, mode === item && styles.activeSegment]}>
-              <Text style={[styles.segmentText, mode === item && styles.activeSegmentText]}>{item === 'login' ? 'Log in' : 'Register'}</Text>
-            </Pressable>
-          ))}
-        </View>
-
-        <Text style={styles.heading}>{mode === 'login' ? 'Welcome back' : 'Start your garden'}</Text>
-        <Text style={styles.description}>{mode === 'login' ? 'Your plants have been waiting for you.' : 'Create an account and turn focused moments into a living planet.'}</Text>
-
+      <Animated.View style={{ opacity: transition }}>
         <ErrorBanner message={requestError || bootstrapError} />
-        {mode === 'register' && (
-          <FormInput label="Name" value={name} onChangeText={setName} placeholder="Alex Chen" autoCapitalize="words" error={errors.name} maxLength={60} />
+        {!login && (
+          <FormInput label="Name" value={name} onChangeText={setName} placeholder="Your name"
+            autoCapitalize="words" autoComplete="name" error={errors.name} maxLength={60} />
         )}
-        <FormInput label="Email" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete="email" error={errors.email} />
-        <FormInput label="Password" value={password} onChangeText={setPassword} placeholder="At least 6 characters" secureTextEntry autoCapitalize="none" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} error={errors.password} onSubmitEditing={() => void submit()} />
-        <Button label={mode === 'login' ? 'Log in to FlipFocus' : 'Create my account'} onPress={() => void submit()} loading={actionLoading} style={styles.submitButton} />
-        <View style={styles.divider}><View style={styles.dividerLine} /><Text style={styles.dividerText}>FOR A QUICK TOUR</Text><View style={styles.dividerLine} /></View>
-        <Button label="Fill Demo Account" onPress={fillDemoAccount} variant="secondary" disabled={actionLoading} />
-        <Text style={styles.demoHint}>Fills the seeded demo credentials. Tap Log in afterwards.</Text>
-      </Card>
-      <Text style={styles.footer}>A calmer way to focus, one small plant at a time.</Text>
-    </ScrollView>
+        <FormInput label="Email" value={email} onChangeText={setEmail} placeholder="you@example.com"
+          keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" error={errors.email} />
+        <FormInput label="Password" value={password} onChangeText={setPassword} placeholder="At least 6 characters"
+          secureTextEntry autoCapitalize="none" autoComplete={login ? 'current-password' : 'new-password'}
+          error={errors.password} onSubmitEditing={submit} />
+        <Button label={login ? 'Log in' : 'Create account'} onPress={submit} loading={actionLoading} style={styles.submit} />
+      </Animated.View>
+      <Pressable accessibilityRole="button" onPress={fillDemoAccount} disabled={actionLoading} style={styles.demo}>
+        <Text style={styles.demoLabel}>Try Demo Account</Text>
+      </Pressable>
+    </ScenicDrawer>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bgCanvas },
-  content: { flexGrow: 1, justifyContent: 'center', width: '100%', maxWidth: 460, alignSelf: 'center', padding: spacing.lg, paddingVertical: 40 },
-  brandBlock: { alignItems: 'center', marginBottom: spacing.lg },
-  logoWrap: { width: 92, height: 92, borderRadius: 46, backgroundColor: colors.bgMintAccent, borderWidth: 1, borderColor: colors.borderSubtle, justifyContent: 'center', alignItems: 'center', marginBottom: 10 },
-  brand: { color: colors.textPrimary, fontSize: 36, lineHeight: 44, fontWeight: '800', letterSpacing: -1 },
-  tagline: { color: colors.textSecondary, fontSize: 14, lineHeight: 21, textAlign: 'center' },
-  authCard: { padding: spacing.lg, borderRadius: 28 },
-  segmentedControl: { flexDirection: 'row', padding: 4, borderRadius: radius.pill, backgroundColor: colors.bgSurfaceMuted, marginBottom: spacing.lg },
-  segment: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: radius.pill },
-  activeSegment: { backgroundColor: colors.bgSurface, borderWidth: 1, borderColor: colors.borderSubtle },
-  segmentText: { color: colors.textSecondary, fontWeight: '600', fontSize: 14 },
-  activeSegmentText: { color: colors.primaryDark, fontWeight: '700' },
-  heading: { color: colors.textPrimary, fontSize: 24, fontWeight: '800', marginBottom: 5 },
-  description: { color: colors.textSecondary, fontSize: 13, lineHeight: 20, marginBottom: spacing.lg },
-  submitButton: { marginTop: 2 },
-  divider: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: spacing.lg },
-  dividerLine: { flex: 1, height: 1, backgroundColor: colors.borderSubtle },
-  dividerText: { color: colors.textMuted, fontSize: 9, letterSpacing: 1.1, fontWeight: '700' },
-  demoHint: { color: colors.textMuted, fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 9 },
-  footer: { color: colors.textMuted, fontSize: 12, textAlign: 'center', marginTop: spacing.lg },
+  brandBlock: { alignItems: 'center', paddingTop: 18, gap: 8, zIndex: 1 },
+  badge: {
+    ...shadows.paper, backgroundColor: colors.bgSurface, width: 66, height: 66, borderRadius: radius.pill,
+    alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: colors.bgSurfaceMuted,
+  },
+  brand: { ...type.title, fontSize: 38, lineHeight: 46, color: colors.primaryDark, letterSpacing: -1.5 },
+  switcher: { flexDirection: 'row', padding: 4, borderRadius: radius.pill, backgroundColor: colors.bgSurfaceMuted, marginVertical: 24 },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 44, borderRadius: radius.pill },
+  selected: { ...shadows.paper, backgroundColor: colors.bgSurface },
+  tabLabel: { ...type.body, fontWeight: '500' },
+  selectedLabel: { color: colors.primaryDark, fontWeight: '700' },
+  submit: { ...shadows.floating, minHeight: 52, marginTop: 6 },
+  demo: { alignSelf: 'center', padding: 14, marginTop: 6 },
+  demoLabel: { ...type.label, color: colors.primary },
 });

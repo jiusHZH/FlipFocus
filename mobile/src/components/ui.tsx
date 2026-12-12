@@ -16,7 +16,7 @@ import {
   ViewStyle,
 } from 'react-native';
 
-import { colors, radius, spacing } from '../theme';
+import { colors, radius, shadows, spacing, type } from '../theme';
 
 export function Card({ children, style }: React.PropsWithChildren<{ style?: StyleProp<ViewStyle> }>) {
   return <View style={[styles.card, style]}>{children}</View>;
@@ -113,6 +113,7 @@ export function FormInput({ label, error, ...props }: TextInputProps & { label: 
     <View style={styles.fieldWrap}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
+        accessibilityLabel={label}
         placeholderTextColor={colors.textMuted}
         selectionColor={colors.primary}
         {...props}
@@ -171,15 +172,15 @@ export async function confirmAction(title: string, message: string): Promise<boo
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bgCanvas },
-  screenContent: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: spacing.md, paddingBottom: 128 },
+  screenContent: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: spacing.md, paddingBottom: spacing.lg },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.lg, gap: spacing.md },
   headerCopy: { flex: 1 },
   eyebrow: { color: colors.primary, fontSize: 12, lineHeight: 18, fontWeight: '700', letterSpacing: 1.5, textTransform: 'uppercase', marginBottom: 4 },
-  title: { color: colors.textPrimary, fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -0.6 },
+  title: type.title,
   subtitle: { color: colors.textSecondary, fontSize: 14, lineHeight: 21, marginTop: 5 },
-  card: { backgroundColor: colors.bgSurface, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: radius.lg, padding: spacing.md, marginBottom: spacing.md },
+  card: { ...shadows.paper, backgroundColor: colors.bgSurface, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: radius.lg, padding: spacing.md, marginBottom: spacing.md },
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.md, marginTop: spacing.sm, marginBottom: spacing.sm },
-  sectionTitle: { color: colors.textPrimary, fontSize: 18, fontWeight: '700' },
+  sectionTitle: type.heading,
   sectionCaption: { color: colors.textSecondary, fontSize: 12, lineHeight: 18, marginTop: 3 },
   button: { minHeight: 46, paddingHorizontal: 18, paddingVertical: 12, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderWidth: 1 },
   button_primary: { backgroundColor: colors.primary, borderColor: colors.primary },
@@ -194,8 +195,8 @@ const styles = StyleSheet.create({
   buttonText_ghost: { color: colors.textSecondary },
   buttonText_danger: { color: '#FFFFFF' },
   fieldWrap: { marginBottom: spacing.md },
-  fieldLabel: { color: colors.textPrimary, fontSize: 13, fontWeight: '600', marginBottom: 7 },
-  input: { minHeight: 48, backgroundColor: colors.bgSurfaceMuted, color: colors.textPrimary, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
+  fieldLabel: { ...type.label, marginBottom: 7 },
+  input: { minHeight: 48, backgroundColor: colors.bgCanvas, color: colors.textPrimary, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
   multilineInput: { minHeight: 94, textAlignVertical: 'top' },
   inputError: { borderColor: colors.danger },
   fieldError: { color: colors.danger, fontSize: 12, lineHeight: 17, marginTop: 5 },
