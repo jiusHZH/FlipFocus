@@ -12,76 +12,90 @@ import { FocusScreen } from './src/screens/FocusScreen';
 import { PlanetScreen } from './src/screens/PlanetScreen';
 import { StatsScreen } from './src/screens/StatsScreen';
 import { SubjectsScreen } from './src/screens/SubjectsScreen';
-import { colors, radius } from './src/theme';
+import { colors, radius, shadows, type } from './src/theme';
 
 const tabs = [
-  { id: 'focus', label: 'Focus', icon: 'timer-outline', activeIcon: 'timer' },
-  { id: 'planet', label: 'Planet', icon: 'planet-outline', activeIcon: 'planet' },
-  { id: 'subjects', label: 'Subjects', icon: 'leaf-outline', activeIcon: 'leaf' },
-  { id: 'stats', label: 'Stats', icon: 'bar-chart-outline', activeIcon: 'bar-chart' },
+  { id: 'focus', label: 'Focus', icon: 'timer-outline', activeIcon: 'timer', Screen: FocusScreen },
+  { id: 'planet', label: 'Planet', icon: 'planet-outline', activeIcon: 'planet', Screen: PlanetScreen },
+  { id: 'subjects', label: 'Subjects', icon: 'leaf-outline', activeIcon: 'leaf', Screen: SubjectsScreen },
+  { id: 'stats', label: 'Stats', icon: 'bar-chart-outline', activeIcon: 'bar-chart', Screen: StatsScreen },
 ] as const;
 
 type TabId = (typeof tabs)[number]['id'];
 
-function MainShell() {
-  const { user, loading } = useAuth();
+function GardenTabs() {
   const [activeTab, setActiveTab] = useState<TabId>('focus');
   const insets = useSafeAreaInsets();
-
-  if (loading) {
-    return <View style={styles.loadingScreen}><Text style={styles.loadingBrand}>FlipFocus</Text><LoadingView label="Opening your garden…" /></View>;
-  }
-  if (!user) return <AuthScreen />;
+  const focus = activeTab === 'focus';
 
   return (
-    <DataProvider>
-      <View style={styles.appBody}>
-        <View style={[styles.tabPanel, activeTab !== 'focus' && styles.hiddenPanel]}><FocusScreen /></View>
-        <View style={[styles.tabPanel, activeTab !== 'planet' && styles.hiddenPanel]}><PlanetScreen /></View>
-        <View style={[styles.tabPanel, activeTab !== 'subjects' && styles.hiddenPanel]}><SubjectsScreen /></View>
-        <View style={[styles.tabPanel, activeTab !== 'stats' && styles.hiddenPanel]}><StatsScreen /></View>
-      </View>
-      <View pointerEvents="box-none" style={[styles.navPosition, { bottom: Math.max(12, insets.bottom + 4) }]}>
-        <View style={styles.navBar}>
+    <SafeAreaView edges={['left', 'right']} style={[styles.shell, focus && styles.focus]}>
+      {tabs.map(({ id, Screen }) => (
+        <View key={id} style={[styles.panel, id !== activeTab && styles.hidden, id !== 'focus' && { paddingTop: insets.top }]}>
+          <Screen />
+        </View>
+      ))}
+      <View style={[styles.dock, { paddingBottom: Math.max(14, insets.bottom) }]}>
+        <View accessibilityRole="tablist" style={styles.nav}>
           {tabs.map((tab) => {
-            const active = activeTab === tab.id;
+            const selected = activeTab === tab.id;
             return (
-              <Pressable key={tab.id} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => setActiveTab(tab.id)} style={[styles.navItem, active && styles.navItemActive]}>
-                <Ionicons name={active ? tab.activeIcon : tab.icon} size={20} color={active ? '#FFFFFF' : colors.textSecondary} />
-                <Text style={[styles.navText, active && styles.navTextActive]}>{tab.label}</Text>
+              <Pressable
+                key={tab.id}
+                accessibilityRole="tab"
+                accessibilityState={{ selected }}
+                accessibilityLabel={tab.label}
+                onPress={() => setActiveTab(tab.id)}
+                style={({ pressed }) => [styles.item, selected && styles.selected, pressed && styles.pressed]}
+              >
+                <Ionicons name={selected ? tab.activeIcon : tab.icon} size={22} color={selected ? colors.primaryDark : colors.bgMintAccent} />
+                <Text maxFontSizeMultiplier={1.3} style={[styles.label, selected && styles.selectedText]}>{tab.label}</Text>
               </Pressable>
             );
           })}
         </View>
       </View>
-    </DataProvider>
+    </SafeAreaView>
   );
+}
+
+function MainShell() {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <View style={styles.loading}>
+        <Text style={type.title}>FlipFocus</Text>
+        <LoadingView label="Opening your garden…" />
+      </View>
+    );
+  }
+  if (!user) return <AuthScreen />;
+  return <DataProvider><GardenTabs /></DataProvider>;
 }
 
 export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style="dark" />
-      <SafeAreaView edges={['top']} style={styles.safeArea}>
-        <AuthProvider>
-          <MainShell />
-        </AuthProvider>
-      </SafeAreaView>
+      <AuthProvider><MainShell /></AuthProvider>
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: colors.bgCanvas },
-  loadingScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bgCanvas },
-  loadingBrand: { color: colors.textPrimary, fontSize: 32, fontWeight: '800', marginBottom: -30 },
-  appBody: { flex: 1 },
-  tabPanel: { flex: 1 },
-  hiddenPanel: { display: 'none' },
-  navPosition: { position: 'absolute', left: 16, right: 16, alignItems: 'center' },
-  navBar: { width: '100%', maxWidth: 520, height: 72, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.bgSurface, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: 28, padding: 7, shadowColor: colors.primaryDark, shadowOpacity: 0.13, shadowRadius: 18, shadowOffset: { width: 0, height: 7 }, elevation: 8 },
-  navItem: { flex: 1, height: 56, borderRadius: 21, alignItems: 'center', justifyContent: 'center', gap: 3 },
-  navItemActive: { backgroundColor: colors.primary },
-  navText: { color: colors.textSecondary, fontSize: 10, fontWeight: '600' },
-  navTextActive: { color: '#FFFFFF', fontWeight: '700' },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bgCanvas },
+  shell: { flex: 1, backgroundColor: colors.bgCanvas },
+  focus: { backgroundColor: colors.bgSurface },
+  panel: { flex: 1, minHeight: 0 },
+  hidden: { display: 'none' },
+  dock: { alignItems: 'center', paddingHorizontal: 18, paddingTop: 10 },
+  nav: {
+    ...shadows.floating, flexDirection: 'row', width: '100%', maxWidth: 480, padding: 6,
+    backgroundColor: colors.primaryDark, borderRadius: radius.pill,
+  },
+  item: { flex: 1, minHeight: 54, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  selected: { backgroundColor: colors.bgSurfaceMuted },
+  pressed: { opacity: 0.75 },
+  label: { color: colors.bgMintAccent, fontSize: 11, fontWeight: '500' },
+  selectedText: { color: colors.primaryDark, fontWeight: '700' },
 });
