@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Circle, Ellipse, G, Path, Svg } from 'react-native-svg';
 
 import { PlantSpecies, SessionStatus } from '../types';
@@ -12,11 +12,10 @@ interface CanvasProps {
   state: FocusVisualState;
   species?: PlantSpecies;
   progress?: number;
-  timeLabel?: string;
   history?: SessionStatus[];
 }
 
-export function FocusCanvas({ state, species = 'sprout', progress = 0, history, timeLabel }: CanvasProps) {
+export const FocusCanvas = React.memo(function FocusCanvas({ state, species = 'sprout', progress = 0, history }: CanvasProps) {
   const { width, height } = useWindowDimensions();
   const size = Math.min(width * .64, height * .34, 310);
   const complete = state === 'completed';
@@ -26,24 +25,17 @@ export function FocusCanvas({ state, species = 'sprout', progress = 0, history, 
   const scale = complete || interrupted ? 1 : state === 'armed' ? .24 : .5 + progress * .5;
 
   useEffect(() => {
+    if (state === 'idle') return;
     const animation = Animated.timing(growth, { toValue: scale, duration: 620, useNativeDriver: Platform.OS !== 'web' });
     animation.start();
     return () => animation.stop();
-  }, [scale, growth]);
+  }, [scale, growth, state]);
 
-  if (timeLabel !== undefined || (state === 'idle' && !history)) {
-    return (
-      <View style={{ height: 260, alignItems: 'center' }}>
-        <Forest scene="trail" warm={warm} />
-        <Text style={{ fontSize: 28, marginTop: 16 }}>{timeLabel}</Text>
-      </View>
-    );
-  }
   if (state === 'idle') return <Forest scene="trail" history={history} />;
   return (
     <View pointerEvents="none" style={styles.grove}>
       <Forest scene="grove" warm={warm} />
-      <View style={{ position: 'absolute', bottom: '30%', width: size, height: size }}>
+      <View style={{ position: 'absolute', bottom: complete || interrupted ? '12%' : '30%', width: size, height: size }}>
         <Svg width={size} height={size} viewBox="0 0 140 140" style={StyleSheet.absoluteFill}>
           <Ellipse cx="70" cy="127" rx="61" ry="10" fill="#4B7F45" opacity=".16" />
           <Path d="M12 125Q23 114 33 116Q50 103 75 111Q96 105 111 117Q122 114 128 124Q77 140 12 125" fill={warm ? '#B89553' : '#729A45'} />
@@ -74,7 +66,7 @@ export function FocusCanvas({ state, species = 'sprout', progress = 0, history, 
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   grove: { ...StyleSheet.absoluteFill, alignItems: 'center', backgroundColor: '#F4F9DF' },

@@ -1,345 +1,272 @@
 import { Ionicons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
-import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { Accelerometer } from 'expo-sensors';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { apiRequest } from '../api/client';
-import { FocusCanvas, FocusVisualState } from '../components/FocusCanvas';
-import { Button, Card, EmptyState, ErrorBanner, FormInput, Screen } from '../components/ui';
+import { FocusCanvas } from '../components/FocusCanvas';
+import { PlantGlyph } from '../components/PlantGlyph';
+import { ScenicDrawer } from '../components/ScenicDrawer';
+import { SessionPostcard } from '../components/SessionPostcard';
+import { Button, EmptyState, ErrorBanner, LoadingView } from '../components/ui';
 import { useFocusData } from '../context/DataContext';
-import { colors, radius, spacing } from '../theme';
-import { FocusSession, SessionStatus } from '../types';
-import { formatClock } from '../utils/format';
+import { colors, radius, shadows, type } from '../theme';
+import { displaySpecies, formatClock } from '../utils/format';
+import { useFocusTimer } from './useFocusTimer';
 
 const durations = [
-  { id: '15', label: '15m', seconds: 15 * 60, plannedMinutes: 15 },
-  { id: '25', label: '25m', seconds: 25 * 60, plannedMinutes: 25 },
-  { id: '45', label: '45m', seconds: 45 * 60, plannedMinutes: 45 },
-  { id: 'demo', label: '10s Demo', seconds: 10, plannedMinutes: 1 },
+  { label: '15 min', seconds: 900 },
+  { label: '25 min', seconds: 1500 },
+  { label: '45 min', seconds: 2700 },
+  { label: '10s Demo', seconds: 10 },
 ];
 
-interface PendingSession {
-  subjectId: number;
-  plannedMinutes: number;
-  actualSeconds: number;
-  status: SessionStatus;
-  startedAt: string;
-  endedAt: string;
+type Menu = 'subject' | 'limit' | 'demo' | 'end';
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+function RoundButton({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityLabel={label} accessibilityRole="button" onPress={onPress} style={styles.round}>
+      <Ionicons name={icon} size={22} color={colors.primaryDark} />
+    </Pressable>
+  );
+}
+
+function Choice({ label, selected, onPress, children }: React.PropsWithChildren<{
+  label: string; selected?: boolean; onPress: () => void;
+}>) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={({ pressed }) => [styles.choice, (pressed || selected) && styles.selected]}
+    >
+      {children}
+      <Text style={styles.choiceLabel}>{label}</Text>
+      {selected && <Ionicons name="checkmark" color={colors.primary} size={20} />}
+    </Pressable>
+  );
 }
 
 export function FocusScreen() {
-  const { subjects, loading, error: dataError, refreshData, refreshing } = useFocusData();
-  const [status, setStatus] = useState<FocusVisualState>('idle');
-  const [selectedSubjectId, setSelectedSubjectId] = useState<number | null>(null);
-  const [durationId, setDurationId] = useState('25');
-  const duration = useMemo(() => durations.find((item) => item.id === durationId) || durations[1], [durationId]);
-  const [remainingSeconds, setRemainingSeconds] = useState(duration.seconds);
-  const [actualSeconds, setActualSeconds] = useState(0);
-  const [graceSeconds, setGraceSeconds] = useState(5);
-  const [startedAt, setStartedAt] = useState<string | null>(null);
-  const [pendingSession, setPendingSession] = useState<PendingSession | null>(null);
-  const [reflectionVisible, setReflectionVisible] = useState(false);
-  const [reflectionNote, setReflectionNote] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [savedMessage, setSavedMessage] = useState('');
-  const faceDown = useRef(false);
+  const { subjects, sessions, loading, refreshing, refreshData, error } = useFocusData();
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const [subjectId, setSubjectId] = useState<number>();
+  const [duration, setDuration] = useState(durations[1]);
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const subject = subjects.find(item => item.id === subjectId) ?? subjects[0];
+  const history = useMemo(() => sessions.slice(0, 3).map(session => session.status), [sessions]);
+  const { clock, send, remaining, grace, progress } = useFocusTimer(duration.seconds);
+  const { state } = clock;
+  const armed = state === 'armed';
+  const review = state === 'completed' || state === 'interrupted';
+  const compact = height < 730;
+  const close = () => setMenu(null);
 
-  const selectedSubject = subjects.find((subject) => subject.id === selectedSubjectId) || null;
-  const active = status === 'armed' || status === 'focusing' || status === 'grace';
-
-  useEffect(() => {
-    if (!selectedSubjectId && subjects.length && !active) setSelectedSubjectId(subjects[0].id);
-    if (selectedSubjectId && !subjects.some((subject) => subject.id === selectedSubjectId) && !active) {
-      setSelectedSubjectId(subjects[0]?.id || null);
-    }
-  }, [subjects, selectedSubjectId, active]);
-
-  useEffect(() => {
-    if (!active) setRemainingSeconds(duration.seconds);
-  }, [duration.seconds, active]);
-
-  useEffect(() => {
-    if (Platform.OS === 'web') return;
-    if (status !== 'focusing' && status !== 'grace') {
-      deactivateKeepAwake('flipfocus-session');
-      return;
-    }
-    void activateKeepAwakeAsync('flipfocus-session').catch(() => undefined);
-    return () => {
-      void deactivateKeepAwake('flipfocus-session');
-    };
-  }, [status]);
-
-  const armSession = useCallback(() => {
-    if (!selectedSubjectId) {
-      setError('Create or select a subject before starting.');
-      return;
-    }
-    setError('');
-    setSavedMessage('');
-    setRemainingSeconds(duration.seconds);
-    setActualSeconds(0);
-    setGraceSeconds(5);
-    setStartedAt(null);
-    setPendingSession(null);
-    setStatus('armed');
-  }, [selectedSubjectId, duration.seconds]);
-
-  const startFocus = useCallback(() => {
-    setStartedAt(new Date().toISOString());
-    setRemainingSeconds(duration.seconds);
-    setActualSeconds(0);
-    setGraceSeconds(5);
-    setStatus('focusing');
-  }, [duration.seconds]);
-
-  const pickUp = useCallback(() => {
-    if (status !== 'focusing') return;
-    setGraceSeconds(5);
-    setStatus('grace');
-    if (Platform.OS !== 'web') void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => undefined);
-  }, [status]);
-
-  const putDown = useCallback(() => {
-    if (status === 'armed') startFocus();
-    else if (status === 'grace') setStatus('focusing');
-  }, [status, startFocus]);
-
-  const finishSession = useCallback((result: SessionStatus) => {
-    if (!selectedSubjectId || !['focusing', 'grace'].includes(status)) return;
-    const endedAt = new Date().toISOString();
-    const measuredSeconds = result === 'completed' ? duration.seconds : Math.max(1, actualSeconds);
-    setPendingSession({
-      subjectId: selectedSubjectId,
-      plannedMinutes: duration.plannedMinutes,
-      actualSeconds: measuredSeconds,
-      status: result,
-      startedAt: startedAt || new Date(Date.now() - measuredSeconds * 1000).toISOString(),
-      endedAt,
-    });
-    setActualSeconds(measuredSeconds);
-    setRemainingSeconds(result === 'completed' ? 0 : remainingSeconds);
-    setReflectionNote('');
-    setReflectionVisible(true);
-    setStatus(result);
-  }, [selectedSubjectId, status, duration, actualSeconds, startedAt, remainingSeconds]);
-
-  useEffect(() => {
-    if (status !== 'focusing' && status !== 'grace') return;
-    const timer = setTimeout(() => {
-      if (status === 'focusing') {
-        if (remainingSeconds <= 1) finishSession('completed');
-        else {
-          setRemainingSeconds((value) => value - 1);
-          setActualSeconds((value) => value + 1);
-        }
-      } else if (graceSeconds <= 1) {
-        finishSession('interrupted');
-      } else {
-        setGraceSeconds((value) => value - 1);
-      }
-    }, 1000);
-    return () => clearTimeout(timer);
-  }, [status, remainingSeconds, graceSeconds, finishSession]);
-
-  useEffect(() => {
-    if (!active || Platform.OS === 'web') return;
-    let mounted = true;
-    let subscription: { remove: () => void } | undefined;
-    faceDown.current = false;
-    async function listenForFlip() {
-      try {
-        const available = await Accelerometer.isAvailableAsync();
-        if (!available || !mounted) return;
-        Accelerometer.setUpdateInterval(250);
-        subscription = Accelerometer.addListener(({ z }) => {
-          const isFaceDown = z < -0.68;
-          if (isFaceDown === faceDown.current) return;
-          faceDown.current = isFaceDown;
-          if (isFaceDown) putDown();
-          else if (status === 'focusing') pickUp();
-        });
-      } catch {
-        // Demo controls remain available when a device has no accelerometer.
-      }
-    }
-    void listenForFlip();
-    return () => {
-      mounted = false;
-      subscription?.remove();
-    };
-  }, [active, status, putDown, pickUp]);
-
-  function selectDuration(id: string) {
-    if (active) return;
-    const next = durations.find((item) => item.id === id) || durations[1];
-    setDurationId(next.id);
-    setRemainingSeconds(next.seconds);
-    setStatus('idle');
+  function act(event: Parameters<typeof send>[0]) {
+    close();
+    send(event);
   }
 
-  function handleMainAction() {
-    if (status === 'idle' || status === 'completed' || status === 'interrupted') armSession();
-    else if (status === 'armed') startFocus();
-    else finishSession('interrupted');
+  function end() {
+    if (armed) act('reset');
+    else setMenu('end');
   }
 
-  async function saveReflection() {
-    if (!pendingSession) return;
-    setSaving(true);
-    setError('');
-    try {
-      await apiRequest<{ session: FocusSession }>('/sessions', {
-        method: 'POST',
-        body: { ...pendingSession, note: reflectionNote.trim() },
-      });
-      await refreshData();
-      setReflectionVisible(false);
-      setPendingSession(null);
-      setStatus('idle');
-      setRemainingSeconds(duration.seconds);
-      setActualSeconds(0);
-      setSavedMessage(pendingSession.status === 'completed' ? 'Session saved. A new plant has joined your planet!' : 'Session saved. Every attempt helps you learn your rhythm.');
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Unable to save this focus session.');
-    } finally {
-      setSaving(false);
-    }
+  function renderMenu() {
+    if (!menu || review) return null;
+    const demo = menu === 'demo';
+    return (
+      <View style={[
+        styles.scrim,
+        { paddingTop: insets.top + 66, paddingBottom: insets.bottom + 16 },
+        demo && styles.demoScrim,
+        demo && state !== 'idle' && styles.sessionDemo,
+      ]}>
+        <Pressable accessibilityLabel="Dismiss" accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={close} />
+        <View style={[styles.options, demo && styles.demoOptions]}>
+          <ScrollView>
+            {menu === 'subject' && subjects.map(item => (
+              <Choice key={item.id} label={item.name} selected={item.id === subject.id} onPress={() => { setSubjectId(item.id); close(); }}>
+                <PlantGlyph species={item.plantSpecies} size={34} />
+              </Choice>
+            ))}
+            {menu === 'limit' && durations.map(item => (
+              <Choice key={item.label} label={item.label} selected={item === duration} onPress={() => { setDuration(item); close(); }}>
+                <Ionicons name="time-outline" size={20} color={colors.primary} />
+              </Choice>
+            ))}
+            {demo && (
+              <>
+                {state === 'focusing'
+                  ? <Choice label="Simulate Pick Up" onPress={() => act('up')} />
+                  : <Choice label="Simulate Flip Down" onPress={() => act('down')} />}
+                {(state === 'focusing' || state === 'grace') && <Choice label="Complete Now" onPress={() => act('completeDemo')} />}
+              </>
+            )}
+            {menu === 'end' && (
+              <>
+                <Text style={styles.dialogTitle}>End this session early?</Text>
+                <Choice label="Keep focusing" onPress={close} />
+                <Choice label="End as interrupted" onPress={() => act('finish')} />
+              </>
+            )}
+          </ScrollView>
+        </View>
+      </View>
+    );
   }
-
-  const mainLabel = status === 'idle' ? 'Arm Flip' : status === 'armed' ? 'Start' : status === 'focusing' || status === 'grace' ? 'Stop' : status === 'completed' ? 'Arm Again' : 'Try Again';
-  const canvasTime = status === 'focusing' ? formatClock(remainingSeconds) : status === 'grace' ? `00:0${graceSeconds}` : status === 'armed' ? formatClock(duration.seconds) : undefined;
 
   return (
-    <Screen title="Focus" eyebrow="YOUR QUIET MOMENT" subtitle="Flip your phone, grow a plant, and make time for what matters." refreshing={refreshing} onRefresh={() => void refreshData()}>
-      <ErrorBanner message={error || dataError} />
-      {savedMessage ? <View style={styles.successBanner}><Ionicons name="checkmark-circle" size={18} color={colors.primary} /><Text style={styles.successText}>{savedMessage}</Text></View> : null}
-      <FocusCanvas state={status} timeLabel={canvasTime} />
-
-      <Card style={styles.controlCard}>
-        <Text style={styles.question}>What do you like to focus on now?</Text>
-        <Text style={styles.fieldCaption}>SUBJECT</Text>
-        {loading && !subjects.length ? <Text style={styles.mutedText}>Loading subjects…</Text> : null}
-        {!loading && !subjects.length ? <EmptyState title="No subjects yet" message="Create your first subject in the Subjects tab, then come back to focus." /> : null}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-          {subjects.map((subject) => {
-            const selected = subject.id === selectedSubjectId;
-            return (
-              <Pressable
-                key={subject.id}
-                disabled={active}
-                onPress={() => setSelectedSubjectId(subject.id)}
-                style={[styles.subjectChip, selected && styles.subjectChipSelected]}
-              >
-                <View style={[styles.subjectDot, { backgroundColor: subject.color }]} />
-                <Text style={[styles.subjectChipText, selected && styles.subjectChipTextSelected]}>{subject.name}</Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        <Text style={styles.fieldCaption}>DURATION</Text>
-        <View style={styles.durationRow}>
-          {durations.map((item) => (
-            <Pressable key={item.id} disabled={active} onPress={() => selectDuration(item.id)} style={[styles.durationChip, durationId === item.id && styles.durationChipSelected]}>
-              <Text style={[styles.durationText, durationId === item.id && styles.durationTextSelected]}>{item.label}</Text>
-            </Pressable>
-          ))}
-        </View>
-
-        <View style={styles.mainActionWrap}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={mainLabel}
-            disabled={!selectedSubject || saving}
-            onPress={handleMainAction}
-            style={({ pressed }) => [styles.mainAction, status === 'grace' && styles.mainActionWarning, pressed && styles.mainActionPressed, (!selectedSubject || saving) && styles.disabled]}
-          >
-            <Ionicons name={status === 'focusing' || status === 'grace' ? 'stop' : status === 'armed' ? 'play' : 'leaf'} size={24} color="#FFFFFF" />
-            <Text style={styles.mainActionText}>{mainLabel}</Text>
+    <>
+      <ScenicDrawer
+        landscape={<FocusCanvas state="idle" history={history} />}
+        refreshing={refreshing}
+        onRefresh={refreshData}
+        overlay={subject && (
+          <Pressable accessibilityRole="button" accessibilityLabel="Demo" onPress={() => setMenu('demo')}
+            style={[styles.demo, { top: insets.top + 12 }]}>
+            <Ionicons name="phone-portrait-outline" color={colors.primaryDark} size={16} />
+            <Text style={styles.demoText}>Demo</Text>
           </Pressable>
-          <Text style={styles.actionHint}>{status === 'armed' ? 'Tap Start for a manual demo, or flip your phone face-down.' : status === 'focusing' ? 'Keep your phone face-down. Picking it up starts a 5-second grace period.' : status === 'grace' ? 'Put your phone face-down now to resume.' : 'Your selected subject and duration are ready.'}</Text>
+        )}
+      >
+        <View style={[styles.controls, compact && styles.compact]}>
+          {error && <View><ErrorBanner message={error} /><Button label="Try again" onPress={refreshData} loading={refreshing} /></View>}
+          {!subject && loading && <LoadingView label="Loading subjects…" />}
+          {!subject && !loading && !error && <EmptyState title="Start with a subject" message="Add a subject in the Subjects tab to start focusing." />}
+          {subject && (
+            <>
+              <Text style={[styles.question, width < 368 && styles.narrowQuestion]}>What do you like to focus on now?</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Choose subject, ${subject.name}`} onPress={() => setMenu('subject')} style={styles.subject}>
+                <PlantGlyph species={subject.plantSpecies} size={32} />
+                <Text style={styles.subjectLabel} numberOfLines={1}>{subject.name}</Text>
+                <Ionicons name="chevron-down" color={colors.primary} size={18} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Go"
+                onPress={() => act('arm')}
+                style={({ pressed }) => [styles.halo, compact && styles.smallHalo, pressed && styles.pressed]}
+              >
+                <View style={styles.ring}><View style={styles.go}><Text style={styles.goText}>Go</Text></View></View>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Set time limit · ${duration.label}`} onPress={() => setMenu('limit')} style={styles.limit}>
+                <Ionicons name="time-outline" size={17} color={colors.primary} />
+                <Text style={styles.limitText}>Set time limit · <Text style={styles.duration}>{duration.label}</Text></Text>
+              </Pressable>
+            </>
+          )}
         </View>
-
-        <View style={styles.demoBox}>
-          <View style={styles.demoHeader}>
-            <Text style={styles.demoTitle}>Demo Controls</Text>
-            <Text style={styles.demoBadge}>WEB FRIENDLY</Text>
+      </ScenicDrawer>
+      {state === 'idle' && renderMenu()}
+      {state !== 'idle' && subject && (
+        <Modal animationType="fade" presentationStyle="fullScreen" onRequestClose={() => {
+          if (menu) close();
+          else if (!review) end();
+        }}>
+          <View style={styles.immersive}>
+            <FocusCanvas state={state} progress={progress} species={subject.plantSpecies} />
+            {review ? (
+              <SessionPostcard
+                subject={subject.name}
+                session={{
+                  subjectId: subject.id, plannedMinutes: Math.ceil(duration.seconds / 60),
+                  status: state, startedAt: new Date(clock.startedAt).toISOString(), endedAt: new Date(clock.endedAt).toISOString(),
+                  actualSeconds: Math.max(1, Math.floor(clock.elapsed / 1000)),
+                }}
+                onSaved={() => act('reset')}
+              />
+            ) : (
+              <View style={[styles.session, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 32 }]}>
+                <View style={styles.timerRow}>
+                  <RoundButton icon="phone-portrait-outline" label="Demo" onPress={() => setMenu('demo')} />
+                  <Text maxFontSizeMultiplier={1.2} adjustsFontSizeToFit numberOfLines={1} style={styles.clock}>{formatClock(remaining)}</Text>
+                  <RoundButton icon={armed ? 'close' : 'stop-outline'} label={armed ? 'Cancel' : 'End session'} onPress={end} />
+                </View>
+                {state === 'grace' && (
+                  <View accessibilityRole="alert" style={styles.warning}>
+                    <Ionicons name="alert-circle-outline" size={20} color={colors.warningInk} />
+                    <Text style={styles.warningText}>Flip back within {grace}s</Text>
+                  </View>
+                )}
+                <View style={styles.caption}>
+                  <Text numberOfLines={1} style={styles.sessionSubject}>{subject.name}</Text>
+                  <Text style={styles.status}>
+                    {armed ? 'Place your phone face-down to start'
+                      : state === 'grace' ? 'Phone lifted · Timer paused'
+                      : `Face-down detected · Growing ${displaySpecies(subject.plantSpecies)}`}
+                  </Text>
+                  {(armed || state === 'grace') && (Platform.OS === 'web' || clock.simulated) && (
+                    <Pressable accessibilityRole="button" accessibilityLabel="Simulate Flip Down" style={styles.flip} onPress={() => act('down')}>
+                      <Ionicons name="phone-landscape-outline" size={18} color={colors.primaryDark} />
+                      <Text style={styles.duration}>Simulate Flip Down</Text>
+                    </Pressable>
+                  )}
+                </View>
+                {renderMenu()}
+              </View>
+            )}
           </View>
-          <View style={styles.demoButtons}>
-            <Button label="Simulate Flip Down" onPress={putDown} variant="secondary" disabled={status !== 'armed' && status !== 'grace'} style={styles.demoButton} textStyle={styles.demoButtonText} />
-            <Button label="Simulate Pick Up" onPress={pickUp} variant="ghost" disabled={status !== 'focusing'} style={styles.demoButton} textStyle={styles.demoButtonText} />
-            <Button label="Complete Now" onPress={() => finishSession('completed')} variant="ghost" disabled={status !== 'focusing' && status !== 'grace'} style={styles.demoButton} textStyle={styles.demoButtonText} />
-          </View>
-        </View>
-      </Card>
-
-      <Modal visible={reflectionVisible} transparent animationType="fade" onRequestClose={() => undefined}>
-        <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={styles.reflectionCard}>
-            <View style={[styles.reflectionIcon, pendingSession?.status === 'interrupted' && styles.reflectionIconWarning]}>
-              <Ionicons name={pendingSession?.status === 'completed' ? 'leaf' : 'git-branch'} size={28} color={pendingSession?.status === 'completed' ? colors.primary : colors.warning} />
-            </View>
-            <Text style={styles.reflectionTitle}>{pendingSession?.status === 'completed' ? 'Your plant is ready!' : 'A moment to reflect'}</Text>
-            <Text style={styles.reflectionDescription}>{pendingSession?.status === 'completed' ? 'You protected this focused moment. Capture one thought before it joins your planet.' : 'This session was interrupted. A short reflection can help you shape the next one.'}</Text>
-            <View style={styles.sessionSummary}>
-              <Text style={styles.sessionSummaryText}>{selectedSubject?.name || 'Focus session'}</Text>
-              <Text style={styles.sessionSummaryDetail}>{formatClock(pendingSession?.actualSeconds || 0)} focused · {pendingSession?.status}</Text>
-            </View>
-            <ErrorBanner message={error} />
-            <FormInput label="One-sentence reflection (optional)" value={reflectionNote} onChangeText={setReflectionNote} placeholder="What worked well, or what will you try next?" multiline maxLength={500} autoFocus />
-            <Button label="Save reflection & grow" onPress={() => void saveReflection()} loading={saving} />
-            <Text style={styles.saveHint}>Your note is saved with this session. You can edit it later in Stats.</Text>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-    </Screen>
+        </Modal>
+      )}
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  successBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.bgMintAccent, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: radius.md, padding: 12, marginBottom: spacing.md },
-  successText: { flex: 1, color: colors.primaryDark, fontSize: 13, lineHeight: 19 },
-  controlCard: { padding: spacing.lg, marginTop: -30, marginHorizontal: 8, borderRadius: 26 },
-  question: { color: colors.textPrimary, fontSize: 19, lineHeight: 26, fontWeight: '700', textAlign: 'center', marginBottom: spacing.lg },
-  fieldCaption: { color: colors.textMuted, fontSize: 10, fontWeight: '700', letterSpacing: 1.3, marginBottom: 9, marginTop: 4 },
-  chipRow: { gap: 8, paddingBottom: spacing.lg, paddingRight: 8 },
-  subjectChip: { flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: colors.bgSurfaceMuted, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: radius.pill, paddingVertical: 10, paddingHorizontal: 13 },
-  subjectChipSelected: { backgroundColor: colors.bgMintAccent, borderColor: colors.primary },
-  subjectDot: { width: 8, height: 8, borderRadius: 4 },
-  subjectChipText: { color: colors.textSecondary, fontSize: 13, fontWeight: '600' },
-  subjectChipTextSelected: { color: colors.primaryDark, fontWeight: '700' },
-  durationRow: { flexDirection: 'row', gap: 7 },
-  durationChip: { flex: 1, minHeight: 42, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bgSurfaceMuted, borderRadius: 12, borderWidth: 1, borderColor: colors.borderSubtle, paddingHorizontal: 5 },
-  durationChipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
-  durationText: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
-  durationTextSelected: { color: '#FFFFFF', fontWeight: '700' },
-  mainActionWrap: { alignItems: 'center', marginVertical: spacing.lg },
-  mainAction: { width: 116, height: 116, borderRadius: 58, backgroundColor: colors.primary, borderWidth: 7, borderColor: colors.bgMintAccent, alignItems: 'center', justifyContent: 'center', gap: 4 },
-  mainActionWarning: { backgroundColor: colors.warning, borderColor: '#FFF0D5' },
-  mainActionPressed: { transform: [{ scale: 0.96 }], opacity: 0.85 },
-  mainActionText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
-  actionHint: { maxWidth: 360, color: colors.textMuted, fontSize: 11, lineHeight: 17, textAlign: 'center', marginTop: 12 },
-  disabled: { opacity: 0.45 },
-  demoBox: { backgroundColor: colors.bgSurfaceMuted, borderRadius: radius.md, padding: 12, borderWidth: 1, borderColor: colors.borderSubtle },
-  demoHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
-  demoTitle: { color: colors.textPrimary, fontSize: 13, fontWeight: '700' },
-  demoBadge: { color: colors.primary, fontSize: 9, fontWeight: '700', letterSpacing: 0.8 },
-  demoButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
-  demoButton: { flexGrow: 1, minHeight: 38, paddingHorizontal: 9, paddingVertical: 8 },
-  demoButtonText: { fontSize: 10 },
-  mutedText: { color: colors.textSecondary, fontSize: 13, marginBottom: spacing.md },
-  modalOverlay: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: 'rgba(26,51,38,0.42)' },
-  reflectionCard: { width: '100%', maxWidth: 440, alignSelf: 'center', backgroundColor: colors.bgSurface, borderRadius: 28, borderWidth: 1, borderColor: colors.borderSubtle, padding: spacing.lg },
-  reflectionIcon: { width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bgMintAccent, alignSelf: 'center', marginBottom: 12 },
-  reflectionIconWarning: { backgroundColor: '#FFF0D5' },
-  reflectionTitle: { color: colors.textPrimary, fontSize: 23, fontWeight: '800', textAlign: 'center', marginBottom: 7 },
-  reflectionDescription: { color: colors.textSecondary, fontSize: 13, lineHeight: 20, textAlign: 'center', marginBottom: spacing.md },
-  sessionSummary: { backgroundColor: colors.bgSurfaceMuted, borderRadius: radius.md, padding: 12, marginBottom: spacing.md },
-  sessionSummaryText: { color: colors.textPrimary, fontSize: 15, fontWeight: '700', textAlign: 'center' },
-  sessionSummaryDetail: { color: colors.textSecondary, fontSize: 12, textAlign: 'center', marginTop: 4, textTransform: 'capitalize' },
-  saveHint: { color: colors.textMuted, fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 10 },
+  controls: { alignItems: 'center', paddingTop: 27, paddingBottom: 3 },
+  compact: { paddingTop: 13 },
+  question: { ...type.heading, textAlign: 'center', fontSize: 17, letterSpacing: -.3 },
+  narrowQuestion: { fontSize: 14, lineHeight: 20 },
+  subject: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, minHeight: 51, width: '90%',
+    borderBottomWidth: 1, borderColor: colors.sage, paddingHorizontal: 10,
+  },
+  subjectLabel: { ...type.heading, flexShrink: 1, color: colors.primary, fontWeight: '700', fontSize: 20 },
+  halo: {
+    backgroundColor: colors.bgSurfaceMuted, width: 136, height: 136, borderRadius: radius.pill,
+    padding: 7, marginTop: 24, marginBottom: 12, borderWidth: 1, borderColor: colors.bgMintAccent,
+  },
+  smallHalo: { width: 104, height: 104, marginTop: 12, marginBottom: 4 },
+  ring: { flex: 1, borderRadius: radius.pill, backgroundColor: colors.sage, padding: 5 },
+  go: {
+    ...shadows.floating, flex: 1, borderRadius: radius.pill, backgroundColor: colors.primary,
+    borderWidth: 2, borderColor: colors.bgSurface, justifyContent: 'center', alignItems: 'center',
+  },
+  goText: { fontSize: 28, fontWeight: '700', color: colors.bgSurface },
+  pressed: { transform: [{ scale: .96 }] },
+  limit: { flexDirection: 'row', gap: 6, alignItems: 'center', minHeight: 44, paddingHorizontal: 8 },
+  limitText: { ...type.body, fontSize: 14 },
+  duration: { ...type.label, color: colors.primaryDark },
+  demo: {
+    ...shadows.paper, position: 'absolute', right: 18, flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 13, minHeight: 40, backgroundColor: 'rgba(255,255,255,.8)', borderRadius: radius.pill,
+  },
+  demoText: { ...type.label, color: colors.primaryDark, fontSize: 12 },
+  scrim: {
+    ...StyleSheet.absoluteFill, backgroundColor: 'rgba(24,56,33,.22)', paddingHorizontal: 18,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  demoScrim: { backgroundColor: 'rgba(24,56,33,.08)', alignItems: 'flex-end', justifyContent: 'flex-start' },
+  sessionDemo: { alignItems: 'flex-start' },
+  options: { ...shadows.floating, maxHeight: '100%', maxWidth: 400, width: '100%', borderRadius: radius.lg, padding: 10, backgroundColor: colors.bgSurface },
+  demoOptions: { width: 206 },
+  choice: { flexDirection: 'row', alignItems: 'center', minHeight: 48, padding: 10, gap: 10, borderRadius: radius.md },
+  choiceLabel: { ...type.body, color: colors.textPrimary, flex: 1 },
+  selected: { backgroundColor: colors.bgSurfaceMuted },
+  dialogTitle: { ...type.heading, margin: 12 },
+  immersive: { flex: 1, backgroundColor: colors.bgCanvas },
+  session: { flex: 1, alignItems: 'center', paddingHorizontal: 18 },
+  timerRow: { flexDirection: 'row', alignItems: 'center', width: '100%', maxWidth: 530, justifyContent: 'space-between' },
+  round: { ...shadows.paper, backgroundColor: 'rgba(255,255,255,.82)', borderRadius: 22, width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
+  clock: { flexShrink: 1, color: colors.textPrimary, fontSize: 52, fontVariant: ['tabular-nums'], fontWeight: '500', letterSpacing: -1.5 },
+  warning: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 10, borderRadius: radius.pill, backgroundColor: colors.warningPaper, marginTop: 12 },
+  warningText: { ...type.label, color: colors.warningInk },
+  caption: { alignItems: 'center', marginTop: 'auto', marginBottom: 22, gap: 6, maxWidth: '100%' },
+  sessionSubject: { ...type.heading, fontSize: 21, fontWeight: '700' },
+  status: { ...type.body, fontSize: 14, textAlign: 'center', color: colors.primaryDark },
+  flip: { ...shadows.paper, backgroundColor: 'rgba(255,255,255,.83)', flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 19, minHeight: 44, borderRadius: radius.pill, marginTop: 8 },
 });

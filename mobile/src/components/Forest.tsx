@@ -194,7 +194,7 @@ export const Forest = memo(function Forest({ scene, history, warm }: ForestProps
         <Circle cx={sunX} cy={sunY} r="32" fill="#FFFEEC" />
         <G transform={`translate(0 ${sunY - 85})`}>
           <Path d="M-126 93Q-10 86 8 75Q20 56 51 71Q82 71 102 83L153 91L50 87ZM249 110Q287 107 303 94Q339 91 345 80Q369 65 403 82L540 92L359 100Z" fill="#FFFEF6" opacity=".83" />
-          <Path d="M84 49q7-3 13 3q2-8 10-9M110 61q5-3 9 2q2-6 8-7M72 66q3-2 7 2q2-5 6-5" stroke="#527D56" strokeWidth="1.8" fill="none" strokeLinecap="round" />
+          <Path transform={welcome ? 'translate(-37 -20)' : undefined} d="M84 49q7-3 13 3q2-8 10-9M110 61q5-3 9 2q2-6 8-7M72 66q3-2 7 2q2-5 6-5" stroke="#527D56" strokeWidth="1.8" fill="none" strokeLinecap="round" />
         </G>
         <G transform={grove ? 'translate(0 215)' : welcome ? 'translate(0 96) scale(1 .74)' : undefined}>
           <Mountains />
