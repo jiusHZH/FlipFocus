@@ -22,6 +22,14 @@ export const colors = {
 
 export const subjectColors = ['#2F855A', '#4A9D68', '#6BB371', '#3D7A5E', '#7FA650', '#2A6F56'];
 
+// Older subjects can carry any RGB color accepted by the API.
+export function plantColor(hex: string) {
+  const red = parseInt(hex.slice(1, 3), 16);
+  const green = parseInt(hex.slice(3, 5), 16);
+  const blue = parseInt(hex.slice(5, 7), 16);
+  return green > red && green > blue ? hex : colors.primary;
+}
+
 export const spacing = { xs: 6, sm: 10, md: 16, lg: 22, xl: 30 } as const;
 export const radius = { sm: 10, md: 16, lg: 24, drawer: 36, pill: 999 } as const;
 
