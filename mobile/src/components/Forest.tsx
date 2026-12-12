@@ -14,7 +14,7 @@ interface ForestProps {
   warm?: boolean;
 }
 
-function Pine({ x, y, size, color }: { x: number; y: number; size: number; color: string }) {
+export function Pine({ x, y, size, color }: { x: number; y: number; size: number; color: string }) {
   return (
     <G transform={`translate(${x} ${y}) scale(${size})`}>
       <Ellipse cx="-9" cy="0" rx="21" ry="3" fill="#235338" opacity=".14" />
@@ -51,7 +51,7 @@ function Mountains() {
   );
 }
 
-function Hiker({ welcome }: { welcome: boolean }) {
+export function Hiker({ welcome = false }: { welcome?: boolean }) {
   return (
     <G transform={welcome ? 'translate(202 320) scale(.84 1.1)' : 'translate(202 326)'}>
       <Ellipse cx="-6" cy="30" rx="23" ry="5" fill="#756545" opacity=".18" />
