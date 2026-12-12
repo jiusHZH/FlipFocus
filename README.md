@@ -1,6 +1,8 @@
 # FlipFocus
 
-CS385FZ Mobile Application Development — Final Project (2026–2027 S1).
+CS385FZ Mobile Application Development — Final Project (2026–2027 S1) · **Team 8**
+
+**Team Members**: Ziheng He (`24127337`), Ruijie Zeng (`24126276`), Xiang Li (`24125806`)
 
 ## Project Description
 
