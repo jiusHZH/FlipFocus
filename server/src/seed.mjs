@@ -1,6 +1,6 @@
 import { openDatabase, transaction } from './db.mjs';
 import { addUtcDays, utcDayStart } from './utils/dates.mjs';
-import { hashPassword } from './utils/password.mjs';
+import { hashSeedPassword } from './utils/password.mjs';
 
 const email = 'demo@flipfocus.app';
 const subjects = [
@@ -20,14 +20,18 @@ const sessions = [
 ];
 
 export function seedDemo(db, now = new Date()) {
+  const existing = db.prepare('SELECT id FROM users WHERE email = ?');
+  if (existing.get(email)) return false;
+  // Derive the password outside the write lock and recheck after concurrent starts.
+  const passwordHash = hashSeedPassword('FlipFocus123!');
   return transaction(db, () => {
-    if (db.prepare('SELECT id FROM users WHERE email = ?').get(email)) return false;
+    if (existing.get(email)) return false;
 
     const today = utcDayStart(now);
     const createdAt = addUtcDays(today, -4).toISOString();
     const { lastInsertRowid: userId } = db.prepare(`
       INSERT INTO users (name, email, password_hash, created_at) VALUES (?, ?, ?, ?)
-    `).run('FlipFocus Demo', email, hashPassword('FlipFocus123!'), createdAt);
+    `).run('FlipFocus Demo', email, passwordHash, createdAt);
 
     const insertSubject = db.prepare(`
       INSERT INTO subjects (user_id, name, color, weekly_goal_minutes, plant_species, created_at, updated_at)

@@ -32,8 +32,10 @@ export function emailAddress(value) {
 }
 
 export function passwordText(value, minimum = 6) {
-  if (typeof value !== 'string' || [...value].length < minimum) {
-    invalid('password', `password must contain at least ${minimum} characters.`);
+  const max = 1024;
+  const length = typeof value === 'string' && value.length <= 2 * max ? [...value].length : 0;
+  if (length < minimum || length > max) {
+    invalid('password', `password must contain ${minimum} to ${max} characters.`);
   }
   return value;
 }
@@ -73,8 +75,8 @@ export function noteText(value) {
   return value;
 }
 
-export function isoTimestamp(value, field) {
-  const pattern = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
+function isoTimestamp(value, field) {
+  const pattern = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d+))?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
   const match = typeof value === 'string' && pattern.exec(value);
   const instant = new Date(match ? value : NaN);
   if (!Number.isFinite(instant.getTime())) {
@@ -86,5 +88,17 @@ export function isoTimestamp(value, field) {
   if (date.toISOString().slice(0, 10) !== match[1] || timestamp.length !== 24) {
     invalid(field, `${field} must be a valid calendar timestamp.`);
   }
-  return timestamp;
+  return { timestamp, fraction: match[2] ?? '' };
+}
+
+export function sessionTimes(body) {
+  const start = isoTimestamp(body.startedAt, 'startedAt');
+  const end = isoTimestamp(body.endedAt, 'endedAt');
+  // Date truncates sub-millisecond digits, so break ties at the input precision.
+  const digits = Math.max(start.fraction.length, end.fraction.length);
+  if (end.timestamp < start.timestamp || (end.timestamp === start.timestamp
+    && end.fraction.padEnd(digits, '0') < start.fraction.padEnd(digits, '0'))) {
+    invalid('endedAt', 'endedAt must be on or after startedAt.');
+  }
+  return { startedAt: start.timestamp, endedAt: end.timestamp };
 }

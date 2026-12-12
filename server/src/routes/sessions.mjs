@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { transaction } from '../db.mjs';
 import { HttpError } from '../middleware/errorHandler.mjs';
 import {
-  enumValue, integer, invalid, isoTimestamp, jsonObject, noteText, queryInteger,
+  enumValue, integer, jsonObject, noteText, queryInteger, sessionTimes,
 } from '../utils/validation.mjs';
 
 const statuses = ['completed', 'interrupted'];
@@ -53,9 +53,7 @@ export function sessionRoutes({ db, now }) {
     const actualSeconds = integer(body.actualSeconds, 'actualSeconds', 1, 86400);
     const status = enumValue(body.status, 'status', statuses);
     const note = body.note === undefined ? '' : noteText(body.note);
-    const startedAt = isoTimestamp(body.startedAt, 'startedAt');
-    const endedAt = isoTimestamp(body.endedAt, 'endedAt');
-    if (endedAt < startedAt) invalid('endedAt', 'endedAt must be on or after startedAt.');
+    const { startedAt, endedAt } = sessionTimes(body);
 
     const userId = req.user.id;
     const session = transaction(db, () => {

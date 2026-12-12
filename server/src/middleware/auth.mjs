@@ -10,19 +10,23 @@ export function authenticate(db, jwtSecret) {
 
   return (req, _res, next) => {
     const unauthorized = () => next(new HttpError(401, 'UNAUTHORIZED', 'A valid Bearer token is required.'));
-    const match = /^Bearer +([^\s]+)$/i.exec(req.get('authorization') ?? '');
+    if (req.headersDistinct.authorization?.length !== 1) return unauthorized();
+    const match = /^Bearer +([^\s]+)$/i.exec(req.get('authorization'));
     if (!match) return unauthorized();
 
     let payload;
     try {
       payload = jwt.verify(match[1], jwtSecret, { algorithms: ['HS256'] });
-    } catch (error) {
-      if (error instanceof jwt.JsonWebTokenError) return unauthorized();
-      return next(error);
+    } catch {
+      // Malformed JSON in a JWT can also raise a native parsing error.
+      return unauthorized();
     }
 
-    const id = Number(payload?.sub);
-    if (!Number.isSafeInteger(id) || id < 1) return unauthorized();
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+      || !Number.isSafeInteger(payload.exp) || typeof payload.sub !== 'string'
+      || !/^[1-9]\d*$/u.test(payload.sub)) return unauthorized();
+    const id = Number(payload.sub);
+    if (!Number.isSafeInteger(id)) return unauthorized();
 
     const user = getUser.get(id);
     if (!user) return unauthorized();
