@@ -34,7 +34,7 @@ FlipFocus/
 │   ├── App.tsx
 │   └── src/
 │       ├── api/                # REST client with JWT header & error handling
-│       ├── components/         # Forest, FocusCanvas, PlanetGlobe, PlantGlyph, MemoryCard, SessionPostcard, BotanicalBanner, UI primitives
+│       ├── components/         # Forest, FocusCanvas, PlanetGlobe, PlantGlyph, MemoryCard, SessionPostcard, SubjectSheet, Passport, Overview, FocusCharts, Records, UI primitives
 │       ├── context/            # AuthContext & DataContext
 │       ├── screens/            # Auth, Focus (+ useFocusTimer), Planet, Subjects, Stats screens
 │       └── utils/              # Storage fallback & formatting helpers
