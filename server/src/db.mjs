@@ -4,6 +4,23 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 const defaultPath = fileURLToPath(new URL('../data/flipfocus.db', import.meta.url));
+const busyTimeout = 5000;
+
+function enableWal(db) {
+  // Concurrent first opens can return SQLITE_BUSY while upgrading the journal
+  // lock without invoking SQLite's busy handler. Retry only during startup.
+  const deadline = performance.now() + busyTimeout;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    try {
+      db.exec('PRAGMA journal_mode = WAL');
+      return;
+    } catch (error) {
+      if (error.errcode !== 5 || performance.now() >= deadline) throw error;
+      Atomics.wait(pause, 0, 0, 20);
+    }
+  }
+}
 
 export function openDatabase(path = process.env.DB_PATH || defaultPath) {
   if (path !== ':memory:') {
@@ -13,10 +30,9 @@ export function openDatabase(path = process.env.DB_PATH || defaultPath) {
 
   const db = new DatabaseSync(path);
   try {
+    db.exec(`PRAGMA foreign_keys = ON; PRAGMA busy_timeout = ${busyTimeout};`);
+    if (path !== ':memory:') enableWal(db);
     db.exec(`
-      PRAGMA foreign_keys = ON;
-      PRAGMA busy_timeout = 5000;
-
       CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
@@ -71,7 +87,7 @@ export function transaction(db, write) {
     db.exec('COMMIT');
     return result;
   } catch (error) {
-    db.exec('ROLLBACK');
+    if (db.isTransaction) db.exec('ROLLBACK');
     throw error;
   }
 }

@@ -35,7 +35,7 @@ export function errorHandler(error, _req, res, next) {
     });
   }
 
-  console.error(error);
+  console.error(process.env.NODE_ENV === 'production' ? 'Internal request error' : error);
   return res.status(500).json({
     error: { code: 'INTERNAL_ERROR', message: 'An unexpected server error occurred.', details: {} },
   });

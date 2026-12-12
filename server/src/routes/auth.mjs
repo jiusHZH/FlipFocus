@@ -27,12 +27,12 @@ export function authRoutes({ db, jwtSecret, now, requireAuth }) {
     FROM users WHERE email = ?
   `);
 
-  routes.post('/register', (req, res) => {
+  routes.post('/register', async (req, res) => {
     const body = jsonObject(req.body);
     const name = trimmedText(body.name, 'name', 60);
     const email = emailAddress(body.email);
     const password = passwordText(body.password);
-    const passwordHash = hashPassword(password);
+    const passwordHash = await hashPassword(password);
     const timestamp = now().toISOString();
 
     const user = transaction(db, () => {
@@ -49,12 +49,12 @@ export function authRoutes({ db, jwtSecret, now, requireAuth }) {
     res.status(201).json({ token: issueToken(user.id, jwtSecret), user });
   });
 
-  routes.post('/login', (req, res) => {
+  routes.post('/login', async (req, res) => {
     const body = jsonObject(req.body);
     const email = emailAddress(body.email);
     const password = passwordText(body.password, 1);
     const account = getLogin.get(email);
-    const matches = verifyPassword(password, account?.passwordHash);
+    const matches = await verifyPassword(password, account?.passwordHash);
     if (!account || !matches) {
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect.');
     }
