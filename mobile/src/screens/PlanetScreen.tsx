@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { MemoryCard } from '../components/MemoryCard';
 import { PlanetGlobe, plantsPerPage } from '../components/PlanetGlobe';
@@ -11,6 +11,8 @@ import { colors, radius, type } from '../theme';
 export function PlanetScreen() {
   const { sessions, summary, loading, refreshing, refreshData, error } = useFocusData();
   const [selectedId, setSelectedId] = useState<number>();
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const { width, height } = useWindowDimensions();
   const [page, setPage] = useState(0);
   const pages = Math.ceil(sessions.length / plantsPerPage);
   const current = Math.min(page, Math.max(0, pages - 1));
@@ -25,7 +27,7 @@ export function PlanetScreen() {
   }
 
   return (
-    <Screen title="My Planet" refreshing={refreshing} onRefresh={refreshData}
+    <Screen title="My Planet" refreshing={refreshing} onRefresh={refreshData} scrollRef={scroll}
       headerRight={summary && (
         <View style={styles.count}>
           <Ionicons name="leaf" color={colors.primary} size={17} />
@@ -39,7 +41,7 @@ export function PlanetScreen() {
           <Card style={styles.stage}>
             <View style={styles.row}>
               <Text style={styles.level}>Lv.{stage.level}</Text>
-              <Text style={styles.name}>{stage.name}</Text>
+              <Text style={[styles.name, width < 365 && { fontSize: 16 }]}>{stage.name}</Text>
             </View>
             <ProgressBar progress={minutes / stage.nextLevelMinutes} />
             <View style={styles.row}>
@@ -56,7 +58,11 @@ export function PlanetScreen() {
             </View>
           )}
           {selected ? (
-            <MemoryCard session={selected} close={<IconButton icon="close" label="Close memory" onPress={() => setSelectedId(undefined)} />} />
+            <View onLayout={({ nativeEvent: { layout } }) => {
+              if (height < 740) scroll.current?.scrollTo({ y: Math.max(0, layout.y - height * .4) });
+            }}>
+              <MemoryCard session={selected} close={<IconButton icon="close" label="Close memory" onPress={() => setSelectedId(undefined)} />} />
+            </View>
           ) : sessions.length ? (
             <View style={styles.guide}>
               <View style={styles.legend}>

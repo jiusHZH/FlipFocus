@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { colors, radius, type } from '../theme';
+import { colors, plantColor, radius, type } from '../theme';
 import { FocusSession } from '../types';
 import { displaySpecies, formatDate, formatSessionDuration } from '../utils/format';
 import { PlantGlyph } from './PlantGlyph';
@@ -19,7 +19,7 @@ export function MemoryCard({ session, close, editing, children }: MemoryProps) {
     <Card style={styles.paper}>
       <View style={styles.row}>
         <View style={[styles.stamp, interrupted && styles.amber]}>
-          <PlantGlyph species={session.plantSpecies} size={42} withered={interrupted} />
+          <PlantGlyph species={session.plantSpecies} color={plantColor(session.subjectColor)} size={42} withered={interrupted} />
         </View>
         <View style={styles.copy}>
           <Text style={styles.subject}>{session.subjectName}</Text>

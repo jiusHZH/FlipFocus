@@ -13,6 +13,7 @@ import {
   TextInput,
   TextInputProps,
   TextStyle,
+  useWindowDimensions,
   View,
   ViewStyle,
 } from 'react-native';
@@ -52,11 +53,14 @@ interface ScreenProps extends React.PropsWithChildren {
   refreshing?: boolean;
   onRefresh?: () => void;
   headerRight?: React.ReactNode;
+  scrollRef?: React.Ref<React.ComponentRef<typeof ScrollView>>;
 }
 
-export function Screen({ title, eyebrow, subtitle, children, refreshing = false, onRefresh, headerRight }: ScreenProps) {
+export function Screen({ title, eyebrow, subtitle, children, refreshing = false, onRefresh, headerRight, scrollRef }: ScreenProps) {
+  const compact = useWindowDimensions().width < 365;
   return (
     <ScrollView
+      ref={scrollRef}
       style={styles.screen}
       contentContainerStyle={styles.screenContent}
       keyboardShouldPersistTaps="handled"
@@ -64,10 +68,10 @@ export function Screen({ title, eyebrow, subtitle, children, refreshing = false,
       showsVerticalScrollIndicator={false}
       refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} /> : undefined}
     >
-      <View style={styles.headerRow}>
+      <View style={[styles.headerRow, compact && { gap: 8, marginBottom: 14 }]}>
         <View style={styles.headerCopy}>
           {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
-          <Text style={styles.title}>{title}</Text>
+          <Text style={[styles.title, compact && { fontSize: 24 }]}>{title}</Text>
           {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
         </View>
         {headerRight}

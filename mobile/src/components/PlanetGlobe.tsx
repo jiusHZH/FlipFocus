@@ -2,7 +2,7 @@ import React, { memo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Circle, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Stop, Svg } from 'react-native-svg';
 
-import { colors, radius } from '../theme';
+import { colors, plantColor, radius } from '../theme';
 import { FocusSession } from '../types';
 import { displaySpecies, formatDate } from '../utils/format';
 import { Blossom, PlantArt } from './PlantGlyph';
@@ -88,7 +88,7 @@ export function PlanetGlobe({ sessions, selectedId, onSelect }: GlobeProps) {
             <View pointerEvents="none" style={StyleSheet.absoluteFill}>
               <Svg width="100%" height="100%" viewBox="0 0 100 100">
                 <Ellipse cx="50" cy="92" rx="36" ry="6" fill="#27512F" opacity=".17" />
-                <PlantArt species={session.plantSpecies} withered={session.status === 'interrupted'} />
+                <PlantArt species={session.plantSpecies} color={plantColor(session.subjectColor)} withered={session.status === 'interrupted'} />
               </Svg>
             </View>
           </Pressable>
