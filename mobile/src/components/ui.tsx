@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import {
   ActivityIndicator,
@@ -22,6 +23,28 @@ export function Card({ children, style }: React.PropsWithChildren<{ style?: Styl
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
+interface IconButtonProps {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  destructive?: boolean;
+}
+
+export function IconButton({ icon, label, onPress, disabled, destructive }: IconButtonProps) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [styles.iconButton, pressed && styles.buttonPressed, disabled && styles.buttonDisabled]}
+    >
+      <Ionicons name={icon} size={18} color={destructive ? colors.warningInk : colors.primaryDark} />
+    </Pressable>
+  );
+}
+
 interface ScreenProps extends React.PropsWithChildren {
   title: string;
   eyebrow?: string;
@@ -37,6 +60,7 @@ export function Screen({ title, eyebrow, subtitle, children, refreshing = false,
       style={styles.screen}
       contentContainerStyle={styles.screenContent}
       keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
       showsVerticalScrollIndicator={false}
       refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} /> : undefined}
     >
@@ -172,6 +196,7 @@ export async function confirmAction(title: string, message: string): Promise<boo
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bgCanvas },
+  iconButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bgSurfaceMuted, borderRadius: radius.pill },
   screenContent: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: spacing.md, paddingBottom: spacing.lg },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.lg, gap: spacing.md },
   headerCopy: { flex: 1 },
